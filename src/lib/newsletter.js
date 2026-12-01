@@ -57,22 +57,3 @@ export function groupNewsletterHires(hires) {
   }
   return [...groups].filter(([, people]) => people.length > 0);
 }
-
-export const REFERRAL_REWARDS = [
-  {
-    label: "Internal employee · Sales Executive",
-    total: "$1,000",
-    milestones: "$250 at 30 days · $250 at 6 months · $500 at 12 months",
-  },
-  {
-    label: "Internal employee · All other positions",
-    total: "$250",
-    milestones: "$100 at actual employment start · $150 at 90 days",
-  },
-  {
-    label: "External referrer",
-    total: "$150",
-    milestones: "$50 at 30 days · $100 at 90 days",
-    eligibility: "Eligible positions are pending confirmation.",
-  },
-];

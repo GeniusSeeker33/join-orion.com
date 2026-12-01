@@ -1,4 +1,4 @@
-import ReferralBonusCard from "./ReferralBonusCard";
+import { NEWSLETTER_REFERRAL as referral } from "../lib/newsletterReferral";
 import { groupNewsletterHires } from "../lib/newsletter";
 
 // Shared presentational newsletter body. Rendered by both the public
@@ -308,22 +308,20 @@ export default function NewsletterContent({
       {/* Referral program */}
       <section className="bg-slate-950 px-10 py-12 text-white">
         <p className="text-xs font-semibold uppercase tracking-[0.25em] text-amber-400">
-          Grow The Team
+          {referral.kicker}
         </p>
-        <h2 className="mt-1 text-3xl font-black tracking-tight">
-          Employee Referral Program
-        </h2>
+        <h2 className="mt-1 text-3xl font-black tracking-tight">{referral.title}</h2>
         <div className="mt-3 h-px w-12 bg-amber-500" />
-
-        <p className="mt-5 max-w-2xl leading-relaxed text-slate-300">
-          Great people know great people. Help us continue building the best
-          team in the industry by referring qualified candidates to Orion
-          Wholesale, Taylor Customs, and our warehouse operations.
-        </p>
-
-        <div className="mt-6">
-          <ReferralBonusCard />
+        <p className="mt-5 max-w-2xl leading-relaxed text-white">{referral.introduction}</p>
+        <h3 className="mt-6 text-xl font-bold text-amber-400">{referral.callout}</h3>
+        <p className="mt-2 max-w-2xl leading-relaxed text-white">{referral.description}</p>
+        <p className="mt-4 font-semibold">{referral.recruiting}</p>
+        <div className="mt-5" data-outlook-omit>
+          <a href={referral.careersUrl} className="inline-block rounded-lg bg-amber-400 px-5 py-3 font-bold text-slate-950">
+            {referral.careersLabel}
+          </a>
         </div>
+        <p className="mt-6 font-semibold text-amber-400">{referral.tagline}</p>
       </section>
     </div>
   );

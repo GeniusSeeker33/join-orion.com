@@ -8,8 +8,40 @@ import { NEW_HIRE_DEPARTMENTS, REVIEW_SOURCES, orderNewsletterUpdates, newslette
 import {
   buildNewsletterEmailHTML,
   buildNewsletterEmailText,
+  buildNewsletterReferralHTML,
+  buildNewsletterReferralText,
 } from "../lib/newsletterEmail";
+import { NEWSLETTER_REFERRAL as referral } from "../lib/newsletterReferral";
 
+
+async function renderNewsletterImage(node, options) {
+  const blob = await toBlob(node, {
+    pixelRatio: 2,
+    backgroundColor: "#ffffff",
+    cacheBust: true,
+    ...options,
+  });
+  if (!blob) throw new Error("Render produced no image");
+  return blob;
+}
+
+function downloadNewsletterImage(blob, issueName) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${issueName || "orion-insider"}.png`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function writeRichClipboard(html, text) {
+  return navigator.clipboard.write([
+    new ClipboardItem({
+      "text/html": new Blob([html], { type: "text/html" }),
+      "text/plain": new Blob([text], { type: "text/plain" }),
+    }),
+  ]);
+}
 
 // Fallback jokes used only if the newsletter_jokes table can't be reached.
 const FALLBACK_JOKES = [
@@ -736,12 +768,7 @@ export default function NewsletterAdmin({ session }) {
       reviews, shoutouts, newHires, birthdays, anniversaries,
     });
     try {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/html": new Blob([html], { type: "text/html" }),
-          "text/plain": new Blob([text], { type: "text/plain" }),
-        }),
-      ]);
+      await writeRichClipboard(html, text);
       setStatus("Newsletter copied — paste into a Gmail/Outlook compose window.");
     } catch {
       // Older browsers (or insecure origins) lack ClipboardItem; fall back to
@@ -755,63 +782,45 @@ export default function NewsletterAdmin({ session }) {
     }
   }
 
-  // Copy the on-screen newsletter as a high-res PNG so it can be pasted into
-  // Outlook (or any client) looking *exactly* like the design — every color and
-  // the dark masthead survive, because the client receives a flat image instead
-  // of HTML it can sanitize.
-  //
-  // Rich clipboard clients can also show a link to the public careers site.
-  async function copyAsImage() {
+  async function copyNewsletterImage(forOutlook = false) {
     const node = previewRef.current;
     if (!node) return;
     setStatus("Rendering image…");
-    const CAREERS_URL = "https://join-orion.com/careers";
-    const buildHtml = (dataUrl, width) => `
-<div style="font:400 14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;">
-  <img src="${dataUrl}" width="${width}" style="display:block;width:${width}px;max-width:100%;border:0;" alt="Orion Insider newsletter" />
-  <p><a href="${CAREERS_URL}" style="color:#b45309;font-weight:bold;">View Careers</a></p>
-</div>`;
-    const blobToDataUrl = (b) =>
-      new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(b);
-      });
+
+    const image = renderNewsletterImage(node, forOutlook ? {
+      filter: (element) => !element.hasAttribute?.("data-outlook-omit"),
+    } : undefined);
+
     try {
-      const blob = await toBlob(node, {
-        pixelRatio: 2, // 2× for crisp text on high-DPI screens and when zoomed
-        backgroundColor: "#ffffff",
-        cacheBust: true,
-      });
-      if (!blob) throw new Error("Render produced no image");
-      const dataUrl = await blobToDataUrl(blob);
-      const html = buildHtml(dataUrl, node.offsetWidth);
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/html": new Blob([html], { type: "text/html" }),
-          "image/png": blob,
-        }),
-      ]);
-      setStatus("Copied with clickable links — paste into Outlook (Ctrl/Cmd+V).");
+      // Start the clipboard write within the click gesture, before rendering completes.
+      const item = new ClipboardItem({ "image/png": image });
+      await navigator.clipboard.write([item]);
+      setStatus(forOutlook
+        ? "Paste the image into Outlook, then use Copy Referral Buttons and paste below it."
+        : "Newsletter image copied. Paste it into your message.");
     } catch {
-      // Image-to-clipboard needs a Chromium/Safari browser on a secure origin.
-      // If it fails, hand back a downloaded PNG the user can drag into the email.
       try {
-        const blob = await toBlob(node, {
-          pixelRatio: 2,
-          backgroundColor: "#ffffff",
-          cacheBust: true,
-        });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${issueName || "orion-insider"}.png`;
-        a.click();
-        URL.revokeObjectURL(url);
-        setStatus("Couldn't copy to clipboard — downloaded the image instead.");
+        downloadNewsletterImage(await image, issueName);
+        setStatus(forOutlook
+          ? "PNG downloaded. Insert it inline in Outlook, then paste below it using Copy Referral Buttons."
+          : "Clipboard unavailable. The newsletter image was downloaded.");
       } catch {
         setStatus("Couldn't render the image. Try again or use Export PDF.");
+      }
+    }
+  }
+
+  async function copyReferralButtons() {
+    const text = buildNewsletterReferralText();
+    try {
+      await writeRichClipboard(buildNewsletterReferralHTML(), text);
+      setStatus("Referral footer copied. Paste it below the newsletter image.");
+    } catch {
+      try {
+        await navigator.clipboard.writeText(text);
+        setStatus("Referral instructions and careers link copied as plain text.");
+      } catch {
+        setStatus(`Clipboard unavailable. ${referral.recruiting} ${referral.careersUrl}`);
       }
     }
   }
@@ -875,8 +884,14 @@ export default function NewsletterAdmin({ session }) {
             <button onClick={copyForEmail} disabled={!draftLoaded || poolStatus !== "ready"} className={btnGhost}>
               Copy for Email
             </button>
-            <button onClick={copyAsImage} disabled={!draftLoaded || poolStatus !== "ready"} className={btnGhost}>
+            <button onClick={() => copyNewsletterImage()} disabled={!draftLoaded || poolStatus !== "ready"} className={btnGhost}>
               Copy as Image
+            </button>
+            <button onClick={() => copyNewsletterImage(true)} disabled={!draftLoaded || poolStatus !== "ready"} className={btnGhost}>
+              Copy for Outlook
+            </button>
+            <button onClick={copyReferralButtons} disabled={!draftLoaded || poolStatus !== "ready"} className={btnGhost}>
+              Copy Referral Buttons
             </button>
 
           </div>

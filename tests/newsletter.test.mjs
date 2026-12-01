@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { groupNewsletterHires, newsletterSnapshot, orderNewsletterUpdates } from "../src/lib/newsletter.js";
-import { buildNewsletterEmailHTML, buildNewsletterEmailText } from "../src/lib/newsletterEmail.js";
+import { buildNewsletterEmailHTML, buildNewsletterEmailText, buildNewsletterReferralHTML, buildNewsletterReferralText } from "../src/lib/newsletterEmail.js";
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -21,10 +21,31 @@ test("newsletter restores update order and renders real roster fields in email",
   const html = buildNewsletterEmailHTML({ updates: orderNewsletterUpdates(updates, updateIds), newHires });
   assert.ok(html.indexOf("Second") < html.indexOf("First"));
   assert.match(html, /Test &amp; Person.*Coordinator/s);
-  assert.match(html, /\$500 at 12 months/);
-  assert.match(html, /Eligible positions are pending confirmation/);
   assert.doesNotMatch(html, /href="[^"]*\/newsletter/);
   assert.match(buildNewsletterEmailText({ newHires }), /Operations · Coordinator · 2026-10-05/);
+});
+
+test("newsletter email and Outlook footer share the safe referral copy and working careers destination", () => {
+  const legacyFields = { referralRewards: [{ total: "LEGACY_COMPENSATION" }] };
+  const html = buildNewsletterEmailHTML(legacyFields);
+  const plain = buildNewsletterEmailText(legacyFields);
+  for (const output of [html, plain]) {
+    assert.match(output, /GROW THE TEAM/);
+    assert.match(output, /Great People Know Great People\./);
+    assert.match(output, /Refer\. Connect\. Get Rewarded\./);
+    assert.match(output, /Together, we build Orion\./);
+  }
+  for (const output of [html, plain, buildNewsletterReferralHTML(), buildNewsletterReferralText()]) {
+    assert.match(output, /Contact Recruiting for referral bonus details and eligibility requirements\./);
+    assert.doesNotMatch(output, /\$\s*\d|LEGACY_COMPENSATION|pending confirmation|external referrer|employee-referrals|\.com\/referrals/i);
+  }
+  for (const output of [html, buildNewsletterReferralHTML()]) {
+    assert.deepEqual([...output.matchAll(/href="([^"]+)"/g)].map((match) => match[1]), ["https://join-orion.com/careers"]);
+    assert.match(output, /<a [^>]*>View Open Positions<\/a>/);
+  }
+  for (const output of [plain, buildNewsletterReferralText()]) {
+    assert.match(output, /View Open Positions: https:\/\/join-orion\.com\/careers/);
+  }
 });
 
 test("newsletter SQL preserves imported rows and enforces ATS authorization and draft revisions", async (t) => {

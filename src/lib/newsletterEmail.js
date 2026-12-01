@@ -1,4 +1,5 @@
-import { groupNewsletterHires, REFERRAL_REWARDS } from "./newsletter.js";
+import { groupNewsletterHires } from "./newsletter.js";
+import { NEWSLETTER_REFERRAL as referral } from "./newsletterReferral.js";
 
 // Builds an email-safe HTML version of the Orion Insider newsletter.
 //
@@ -195,19 +196,37 @@ function buildShoutouts(shoutouts) {
   return section(heading("Recognition", "Team Shout-Outs") + body);
 }
 
+function buildCareersButton() {
+  return `<table role="presentation" cellpadding="0" cellspacing="0">
+    <tr><td bgcolor="${AMBER}" style="background-color:${AMBER};border-radius:8px;">
+      <a href="${esc(referral.careersUrl)}" style="display:inline-block;padding:12px 22px;color:${INK};font:700 14px/1.3 ${FONT};text-decoration:none;">${esc(referral.careersLabel)}</a>
+    </td></tr>
+  </table>`;
+}
+
+export function buildNewsletterReferralHTML() {
+  return `<table role="presentation" cellpadding="0" cellspacing="0">
+    <tr><td style="padding:16px 0;font:400 15px/1.6 ${FONT};color:${INK};">
+      <p style="margin:0 0 12px;">${esc(referral.recruiting)}</p>
+      ${buildCareersButton()}
+    </td></tr>
+  </table>`;
+}
+
+export function buildNewsletterReferralText() {
+  return `${referral.recruiting}\n${referral.careersLabel}: ${referral.careersUrl}`;
+}
+
 function buildReferral() {
-  const inner = `
-    <p style="margin:0;font:600 11px/1.4 ${FONT};text-transform:uppercase;letter-spacing:3px;color:${AMBER_DARK};">Grow The Team</p>
-    <h2 style="margin:6px 0 0;font:800 26px/1.2 ${FONT};color:${INK};">Employee Referral Program</h2>
-    <div style="width:48px;height:2px;background:${AMBER};margin:12px 0 18px;"></div>
-    <p style="margin:0 0 16px;font:400 15px/1.6 ${FONT};color:${SLATE_600};max-width:520px;">Great people know great people. Help us build the best team in the industry by referring qualified candidates to Orion Wholesale, Taylor Customs, and our warehouse operations.</p>
-    ${REFERRAL_REWARDS.map(({ label, total, milestones, eligibility }) =>
-      `<p><strong>${esc(label)} — ${esc(total)}</strong><br>${esc(milestones)}${eligibility ? `<br>${esc(eligibility)}` : ""}</p>`
-    ).join("")}
-    <div style="margin-top:18px;">
-      <a href="https://join-orion.com/careers" style="display:inline-block;padding:11px 22px;border-radius:8px;background:${AMBER};color:${INK};font:700 14px/1 ${FONT};text-decoration:none;">View Careers</a>
-    </div>`;
-  return `<tr><td style="padding:36px 40px;background:${SLATE_50};border-top:1px solid ${SLATE_200};">${inner}</td></tr>`;
+  return section(`
+    <p style="margin:0;font:600 11px/1.4 ${FONT};letter-spacing:3px;color:${AMBER};">${esc(referral.kicker)}</p>
+    <h2 style="margin:6px 0 0;font:800 26px/1.2 ${FONT};color:#ffffff;">${esc(referral.title)}</h2>
+    <p style="margin:16px 0;font:400 15px/1.6 ${FONT};color:#ffffff;">${esc(referral.introduction)}</p>
+    <h3 style="margin:18px 0 0;font:700 19px/1.3 ${FONT};color:${AMBER};">${esc(referral.callout)}</h3>
+    <p style="margin:8px 0 16px;font:400 15px/1.6 ${FONT};color:#ffffff;">${esc(referral.description)}</p>
+    <p style="margin:0 0 12px;font:600 15px/1.6 ${FONT};color:#ffffff;">${esc(referral.recruiting)}</p>
+    ${buildCareersButton()}
+    <p style="margin:20px 0 0;font:600 15px/1.6 ${FONT};color:${AMBER};">${esc(referral.tagline)}</p>`, { dark: true });
 }
 
 const DEFAULT_JOKE =
@@ -267,7 +286,7 @@ export function buildNewsletterEmailText({
     ["New team members", newHires.map((row) => [row.name, row.department, row.title, row.start_date].filter(Boolean).join(" · "))],
     ["Birthdays", birthdays.map((row) => [row.name, formatMonthDay(row.date)].filter(Boolean).join(" · "))],
     ["Anniversaries", anniversaries.map((row) => `${row.name} · ${row.years} years`)],
-    ["Referral rewards", REFERRAL_REWARDS.map((row) => [row.label, row.total, row.milestones, row.eligibility].filter(Boolean).join(" · "))],
+    [referral.kicker, [referral.title, referral.introduction, referral.callout, referral.description, buildNewsletterReferralText(), referral.tagline]],
   ];
   return [
     issueName || "Orion Insider",
