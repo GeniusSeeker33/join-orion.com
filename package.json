@@ -21,7 +21,8 @@
     "react-router-dom": "^7.15.1",
     "mammoth": "^1.11.0",
     "pdfjs-dist": "^5.4.394",
-    "openai": "6.34.0"
+    "openai": "6.34.0",
+    "html-to-image": "^1.11.13"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
