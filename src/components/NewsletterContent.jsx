@@ -1,9 +1,8 @@
-import React from "react";
 import ReferralBonusCard from "./ReferralBonusCard";
-import { NEW_HIRE_DEPARTMENTS } from "../lib/newsletter";
+import { groupNewsletterHires } from "../lib/newsletter";
 
 // Shared presentational newsletter body. Rendered by both the public
-// /newsletter page and the admin preview so the two never drift apart.
+// Published issues and the editor preview share the same layout.
 // All data comes in via props — this component does no fetching.
 
 const DEFAULT_JOKE =
@@ -48,19 +47,8 @@ export default function NewsletterContent({
   birthdays = [],
   anniversaries = [],
   shoutouts = [],
-  session,
 }) {
-  const hiresByDept = NEW_HIRE_DEPARTMENTS.reduce((acc, dept) => {
-    acc[dept] = newHires.filter((h) => h.department === dept);
-    return acc;
-  }, {});
-
-  // Only show departments that actually hired this issue — an empty card
-  // ("No new Warehouse hires this issue.") reads as filler, so it's dropped.
-  // If nobody was hired at all, the whole section is omitted.
-  const hiringDepts = NEW_HIRE_DEPARTMENTS.filter(
-    (dept) => hiresByDept[dept].length > 0
-  );
+  const hiringDepts = groupNewsletterHires(newHires);
 
   return (
     <div className="mx-auto max-w-4xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
@@ -179,7 +167,7 @@ export default function NewsletterContent({
               hiringDepts.length > 1 ? "md:grid-cols-2" : ""
             }`}
           >
-            {hiringDepts.map((dept) => (
+            {hiringDepts.map(([dept, hires]) => (
               <div
                 key={dept}
                 className="rounded-lg border border-slate-200 bg-slate-50 p-6"
@@ -188,7 +176,7 @@ export default function NewsletterContent({
                   {dept}
                 </h3>
                 <ul className="mt-3 space-y-2">
-                  {hiresByDept[dept].map((hire, i) => (
+                  {hires.map((hire, i) => (
                     <li key={hire.id || i} className="text-slate-700">
                       <span className="font-bold text-slate-900">
                         {hire.name}
@@ -334,7 +322,7 @@ export default function NewsletterContent({
         </p>
 
         <div className="mt-6">
-          <ReferralBonusCard session={session} variant="newsletter" />
+          <ReferralBonusCard />
         </div>
       </section>
     </div>

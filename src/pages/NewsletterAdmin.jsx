@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import "./newsletterPrint.css";
 import { toBlob } from "html-to-image";
 import { marketingDevClient as supabase } from "../lib/marketingDevClient";
 
-const getEmployeeFullName = e => e.name || e.employee_name || "";
 import NewsletterContent from "../components/NewsletterContent";
-import { NEW_HIRE_DEPARTMENTS, REVIEW_SOURCES } from "../lib/newsletter";
+import { NEW_HIRE_DEPARTMENTS, REVIEW_SOURCES, orderNewsletterUpdates, newsletterSnapshot } from "../lib/newsletter";
 import {
   buildNewsletterEmailHTML,
   buildNewsletterEmailText,
@@ -34,72 +34,30 @@ const SECTIONS = [
 
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
-// The in-progress issue is a "living draft": new hires, birthdays, anniversaries
-// and the issue name/date are kept in localStorage so they survive a refresh and
-// only clear once the issue is generated. (Reviews/shout-outs/updates already
-// persist in Supabase, so they're not duplicated here.) localStorage is
-// per-browser, so the draft lives on the machine it was edited from.
+// Recover a legacy browser draft only when the database confirms there is no shared draft.
 const DRAFT_KEY = "orion_newsletter_dev_draft";
 
 function readDraft() {
   try {
-    return JSON.parse(localStorage.getItem(DRAFT_KEY) || "{}");
+    return newsletterSnapshot(localStorage.getItem(DRAFT_KEY));
   } catch {
     return {};
   }
 }
 
-function saveDraft(draft) {
-  try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-  } catch {
-    /* storage full or unavailable — draft just won't persist this session */
-  }
-}
-
-function clearDraft() {
-  try {
-    localStorage.removeItem(DRAFT_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
-// The same draft, but kept in Supabase so it follows the editor from one
-// computer/browser to another (localStorage above is a per-machine cache only).
-// There is a single draft row, id = 'current'.
 const DRAFT_ROW_ID = "current";
 
-async function readCloudDraft() {
-  try {
-    const { data, error } = await supabase
-      .from("newsletter_draft")
-      .select("data")
-      .eq("id", DRAFT_ROW_ID)
-      .maybeSingle();
-    if (error || !data) return null;
-    return data.data || null;
-  } catch {
-    return null;
-  }
-}
-
-async function writeCloudDraft(draft) {
-  return supabase
-    .from("newsletter_draft")
-    .upsert({
-      id: DRAFT_ROW_ID,
-      data: draft,
-      updated_at: new Date().toISOString(),
-    });
-}
-
-async function clearCloudDraft() {
-  try {
-    await supabase.from("newsletter_draft").delete().eq("id", DRAFT_ROW_ID);
-  } catch {
-    /* ignore */
-  }
+async function persistDraft(draft, revision) {
+  const table = supabase.from("newsletter_draft");
+  const updated_at = new Date(Math.max(Date.now(), revision ? Date.parse(revision) + 1 : 0)).toISOString();
+  const result = revision
+    ? await table.update({ data: draft, updated_at })
+      .eq("id", DRAFT_ROW_ID).eq("updated_at", revision).select("updated_at").maybeSingle()
+    : await table.insert({ id: DRAFT_ROW_ID, data: draft, updated_at })
+      .select("updated_at").single();
+  if (result.error) throw result.error;
+  if (!result.data) throw new Error("The shared draft changed. Reload to recover the latest copy.");
+  return result.data.updated_at;
 }
 
 // Load an image file, scale it down so its longest side is at most maxPx, and
@@ -140,7 +98,10 @@ const btnPrimary =
 const btnGhost =
   "rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50";
 
-export default function NewsletterAdmin({ session, employees = [] }) {
+export default function NewsletterAdmin({ session }) {
+  const [employees, setEmployees] = useState([]);
+  const [rosterError, setRosterError] = useState(false);
+  const departmentOptions = [...new Set([...NEW_HIRE_DEPARTMENTS, ...employees.map((employee) => employee.department).filter(Boolean)])];
 
   const [activeSection, setActiveSection] = useState("setup");
   const [status, setStatus] = useState("");
@@ -153,16 +114,16 @@ export default function NewsletterAdmin({ session, employees = [] }) {
   const [shoutouts, setShoutouts] = useState([]);
   const [updates, setUpdates] = useState([]);
   // The order belongs to the current issue, not the update's publication date.
-  const [updateOrder, setUpdateOrder] = useState(() => readDraft().updateOrder ?? []);
+  const [updateOrder, setUpdateOrder] = useState([]);
   const draggedUpdateId = useRef(null);
 
   // Issue setup — seeded from the saved draft (if any) so a refresh doesn't
   // wipe in-progress work.
   const [issueName, setIssueName] = useState(
-    () => readDraft().issueName ?? `Orion Insider — ${todayISO()}`
+    () => `Orion Insider — ${todayISO()}`
   );
   const [issueDate, setIssueDate] = useState(
-    () => readDraft().issueDate ?? todayISO()
+    todayISO
   );
   const [joke, setJoke] = useState(FALLBACK_JOKES[0]);
 
@@ -173,71 +134,106 @@ export default function NewsletterAdmin({ session, employees = [] }) {
 
   // New hires, birthdays and anniversaries for this issue. Seeded from the
   // saved draft so they persist across refreshes until the issue is generated.
-  const [newHires, setNewHires] = useState(() => readDraft().newHires ?? []);
-  const [birthdays, setBirthdays] = useState(() => readDraft().birthdays ?? []);
-  const [anniversaries, setAnniversaries] = useState(
-    () => readDraft().anniversaries ?? []
-  );
+  const [newHires, setNewHires] = useState([]);
+  const [birthdays, setBirthdays] = useState([]);
+  const [anniversaries, setAnniversaries] = useState([]);
 
-  // Tracks the shared-database draft: draftLoaded gates auto-save until we've
-  // pulled the cloud copy (so we never overwrite it with stale local state on
-  // load); draftStatus drives the "Saving…/Saved" indicator in the toolbar.
   const [draftLoaded, setDraftLoaded] = useState(false);
   const [draftStatus, setDraftStatus] = useState("");
+  const [poolStatus, setPoolStatus] = useState("loading");
+  const [generating, setGenerating] = useState(false);
+  const revision = useRef(null);
+  const savedDraft = useRef(null);
+  const saveQueue = useRef(Promise.resolve());
 
   useEffect(() => {
+    let live = true;
     loadPool();
-    loadJokes();
-    // Pull the in-progress issue from the shared database so it picks up where
-    // it was left off, even on a different computer. Falls back to whatever the
-    // local cache already seeded above.
-    (async () => {
-      const cloud = await readCloudDraft();
-      if (cloud) {
-        if (typeof cloud.issueName === "string") setIssueName(cloud.issueName);
-        if (typeof cloud.issueDate === "string") setIssueDate(cloud.issueDate);
-        if (Array.isArray(cloud.updateOrder)) setUpdateOrder(cloud.updateOrder);
-        if (Array.isArray(cloud.newHires)) setNewHires(cloud.newHires);
-        if (Array.isArray(cloud.birthdays)) setBirthdays(cloud.birthdays);
-        if (Array.isArray(cloud.anniversaries))
-          setAnniversaries(cloud.anniversaries);
+    supabase.rpc("ats_admin_newsletter_workforce").then(({ data, error }) => {
+      if (!live) return;
+      setRosterError(Boolean(error));
+      if (!error) setEmployees(data ?? []);
+    });
+    async function hydrateDraft() {
+      const [draftResult, jokeResult] = await Promise.all([
+        supabase.from("newsletter_draft").select("data, updated_at").eq("id", DRAFT_ROW_ID).maybeSingle(),
+        supabase.from("newsletter_jokes").select("*").eq("active", true)
+          .order("used_count").order("id"),
+      ]);
+      if (!live) return;
+      if (draftResult.error) {
+        setDraftStatus("Draft could not be loaded. Reload to try again.");
+        return;
       }
+
+      const row = draftResult.data;
+      const draft = row?.data ?? readDraft();
+      const pool = jokeResult.data ?? [];
+      const state = {
+        issueName: typeof draft.issueName === "string" ? draft.issueName : `Orion Insider — ${todayISO()}`,
+        issueDate: typeof draft.issueDate === "string" ? draft.issueDate : todayISO(),
+        newHires: Array.isArray(draft.newHires) ? draft.newHires : [],
+        birthdays: Array.isArray(draft.birthdays) ? draft.birthdays : [],
+        anniversaries: Array.isArray(draft.anniversaries) ? draft.anniversaries : [],
+        updateOrder: Array.isArray(draft.updateOrder) ? draft.updateOrder : [],
+        joke: draft.joke ?? pool[0]?.joke_text ?? FALLBACK_JOKES[0],
+        jokeId: draft.joke != null ? draft.jokeId ?? null : pool[0]?.id ?? null,
+      };
+      revision.current = row?.updated_at ?? null;
+      savedDraft.current = JSON.stringify(state);
+      setIssueName(state.issueName);
+      setIssueDate(state.issueDate);
+      setNewHires(state.newHires);
+      setBirthdays(state.birthdays);
+      setAnniversaries(state.anniversaries);
+      setUpdateOrder(state.updateOrder);
+      setJokes(pool);
+      setJoke(state.joke);
+      setJokeId(state.jokeId);
       setDraftLoaded(true);
-    })();
+    }
+    hydrateDraft();
+    return () => { live = false; };
   }, []);
 
-  // Keep the living draft in sync with the editable issue fields. Saves to the
-  // local cache immediately and to the shared database (debounced) so the issue
-  // survives a refresh AND follows the editor across devices. Cleared on
-  // Generate. We wait for the cloud load before pushing, so we never clobber a
-  // saved draft with empty starting state.
-  useEffect(() => {
-    const draft = { issueName, issueDate, newHires, birthdays, anniversaries, updateOrder };
-    saveDraft(draft);
-    if (!draftLoaded) return;
-    const t = setTimeout(async () => {
-      setDraftStatus("Saving…");
-      const { error } = await writeCloudDraft(draft);
-      setDraftStatus(error ? "Save failed — check connection" : "Saved ✓");
-    }, 800);
-    return () => clearTimeout(t);
-  }, [issueName, issueDate, newHires, birthdays, anniversaries, updateOrder, draftLoaded]);
+  const draft = useMemo(() => ({
+    issueName, issueDate, newHires, birthdays, anniversaries, updateOrder, joke, jokeId,
+  }), [issueName, issueDate, newHires, birthdays, anniversaries, updateOrder, joke, jokeId]);
 
-  async function loadJokes() {
-    const { data } = await supabase
-      .from("newsletter_jokes")
-      .select("*")
-      .eq("active", true)
-      .order("used_count", { ascending: true });
-    if (data && data.length) {
-      setJokes(data);
-      setJoke(data[0].joke_text);
-      setJokeId(data[0].id);
-    }
+  function queueDraftSave(next, requireRow = false) {
+    const serialized = JSON.stringify(next);
+    const write = saveQueue.current.catch(() => {}).then(async () => {
+      if (serialized === savedDraft.current && (!requireRow || revision.current)) return;
+      revision.current = await persistDraft(next, revision.current);
+      savedDraft.current = serialized;
+      try { localStorage.removeItem(DRAFT_KEY); } catch { /* storage unavailable */ }
+    });
+    saveQueue.current = write;
+    return write;
   }
+
+  useEffect(() => {
+    if (!draftLoaded || generating) return;
+    const timer = setTimeout(async () => {
+      if (JSON.stringify(draft) === savedDraft.current) {
+        await saveQueue.current.catch(() => {});
+        if (JSON.stringify(draft) === savedDraft.current) return;
+      }
+      setDraftStatus("Saving…");
+      try {
+        await queueDraftSave(draft);
+        setDraftStatus("Saved ✓");
+      } catch (error) {
+        setDraftStatus(`Save failed — ${error.message}`);
+      }
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [draft, draftLoaded, generating]);
 
   // Jump to a random joke (never the one already showing). Prefers the live
   // table and falls back to the hardcoded list if it's empty/unreachable.
+  const currentJoke = jokes.find((row) => row.id === jokeId);
+
   function shuffleJoke() {
     if (jokes.length) {
       const others = jokes.filter((j) => j.id !== jokeId);
@@ -252,10 +248,9 @@ export default function NewsletterAdmin({ session, employees = [] }) {
     }
   }
 
-  const currentJoke = jokes.find((j) => j.id === jokeId);
-
   async function loadPool() {
-    const [{ data: r }, { data: s }, { data: u }, { data: issues }] =
+    setPoolStatus("loading");
+    const results =
       await Promise.all([
         supabase
           .from("newsletter_reviews")
@@ -271,9 +266,16 @@ export default function NewsletterAdmin({ session, employees = [] }) {
           .from("newsletter_updates")
           .select("*")
           .eq("approved", true)
-          .order("update_date", { ascending: false }),
+          .order("update_date", { ascending: false, nullsFirst: false })
+          .order("created_at", { ascending: false }).order("id"),
         supabase.from("newsletter_issues").select("generated_content"),
       ]);
+
+    if (results.some(({ error }) => error)) {
+      setPoolStatus("error");
+      return;
+    }
+    const [{ data: r }, { data: s }, { data: u }, { data: issues }] = results;
 
     // Collect IDs already published in a prior issue so each new cycle starts
     // with only the items added since the last "Generate".
@@ -282,7 +284,7 @@ export default function NewsletterAdmin({ session, employees = [] }) {
     const usedUpdateIds = new Set();
     for (const issue of issues || []) {
       try {
-        const snap = JSON.parse(issue.generated_content || "{}");
+        const snap = newsletterSnapshot(issue.generated_content);
         (snap.reviewIds || []).forEach((id) => usedReviewIds.add(id));
         (snap.shoutoutIds || []).forEach((id) => usedShoutoutIds.add(id));
         (snap.updateIds || []).forEach((id) => usedUpdateIds.add(id));
@@ -294,22 +296,16 @@ export default function NewsletterAdmin({ session, employees = [] }) {
     setReviews((r || []).filter((row) => !usedReviewIds.has(row.id)));
     setShoutouts((s || []).filter((row) => !usedShoutoutIds.has(row.id)));
     setUpdates((u || []).filter((row) => !usedUpdateIds.has(row.id)));
+    setPoolStatus("ready");
   }
 
 
   // Keep new articles at the end of the draft while preserving the chosen order.
   // Missing/deleted/published IDs are ignored, so old drafts still work.
-  const orderedUpdates = useMemo(() => {
-    const byId = new Map(updates.map((item) => [String(item.id), item]));
-    const pinned = (Array.isArray(updateOrder) ? updateOrder : [])
-      .map((id) => String(id))
-      .filter((id, index, ids) => byId.has(id) && ids.indexOf(id) === index);
-    const pinnedSet = new Set(pinned);
-    return [
-      ...pinned.map((id) => byId.get(id)),
-      ...updates.filter((item) => !pinnedSet.has(String(item.id))),
-    ];
-  }, [updates, updateOrder]);
+  const orderedUpdates = useMemo(
+    () => orderNewsletterUpdates(updates, updateOrder),
+    [updates, updateOrder],
+  );
 
   function moveUpdate(draggedId, targetId) {
     if (draggedId == null || targetId == null || String(draggedId) === String(targetId)) return;
@@ -341,19 +337,6 @@ export default function NewsletterAdmin({ session, employees = [] }) {
     setStatus(msg);
   }
 
-  // True when Supabase rejected the write because the image_url column doesn't
-  // exist yet — i.e. add_update_image_column.sql hasn't been run on this
-  // database. Without this the whole save fails and the text is lost too.
-  function isMissingImageColumn(error) {
-    if (!error) return false;
-    const msg = `${error.message || ""} ${error.details || ""}`.toLowerCase();
-    return error.code === "PGRST204" || msg.includes("image_url");
-  }
-
-  const IMAGE_COLUMN_HINT =
-    "Saved without the image — this database doesn't have the image column yet. " +
-    "Run add_update_image_column.sql in the Supabase SQL editor, then re-add the image.";
-
   /* ---------------- Add / Edit Review ---------------- */
   const emptyReviewForm = {
     source: "Google",
@@ -370,7 +353,7 @@ export default function NewsletterAdmin({ session, employees = [] }) {
   async function addReview(e) {
     e.preventDefault();
     if (!reviewForm.review_text.trim()) return flash("Review text is required.");
-    const fields = { ...reviewForm, rating: Number(reviewForm.rating) };
+    const fields = { ...reviewForm, rating: Number(reviewForm.rating), review_date: reviewForm.review_date || null };
 
     if (editingReviewId) {
       const { error } = await supabase
@@ -426,7 +409,7 @@ export default function NewsletterAdmin({ session, employees = [] }) {
   /* ---------------- Add / Edit Shout-Out ---------------- */
   const emptyShoutForm = {
     employee_name: "",
-    department: "Sales",
+    department: "",
     submitted_by: session?.name || "Leadership",
     shoutout_text: "",
     image_url: "",
@@ -440,46 +423,15 @@ export default function NewsletterAdmin({ session, employees = [] }) {
     if (!shoutForm.employee_name.trim() || !shoutForm.shoutout_text.trim())
       return flash("Employee name and shout-out text are required.");
 
-    // Text-only copy, used to retry when the database has no image column yet.
-    const { image_url: _omit, ...fields } = shoutForm;
-    let imageDropped = false;
-
-    if (editingShoutoutId) {
-      const { error } = await supabase
-        .from("newsletter_shoutouts")
-        .update({ ...fields, image_url: shoutForm.image_url })
-        .eq("id", editingShoutoutId);
-      if (error) {
-        if (!isMissingImageColumn(error))
-          return flashError(`Error: ${error.message}`);
-        // Retry without the image so the text edits still get saved.
-        const { error: retryError } = await supabase
-          .from("newsletter_shoutouts")
-          .update(fields)
-          .eq("id", editingShoutoutId);
-        if (retryError) return flashError(`Error: ${retryError.message}`);
-        imageDropped = true;
-      }
-      if (!imageDropped) flash("Shout-out saved ✓");
-    } else {
-      const { error } = await supabase
-        .from("newsletter_shoutouts")
-        .insert([{ ...shoutForm, approved: true }]);
-      if (error) {
-        if (!isMissingImageColumn(error))
-          return flashError(`Error: ${error.message}`);
-        const { error: retryError } = await supabase
-          .from("newsletter_shoutouts")
-          .insert([{ ...fields, approved: true }]);
-        if (retryError) return flashError(`Error: ${retryError.message}`);
-        imageDropped = true;
-      }
-      if (!imageDropped) flash("Shout-out added ✓");
-    }
+    const table = supabase.from("newsletter_shoutouts");
+    const { error } = editingShoutoutId
+      ? await table.update(shoutForm).eq("id", editingShoutoutId)
+      : await table.insert({ ...shoutForm, approved: true });
+    if (error) return flashError(`Error: ${error.message}`);
+    flash(editingShoutoutId ? "Shout-out saved ✓" : "Shout-out added ✓");
 
     setShoutForm(emptyShoutForm);
     setEditingShoutoutId(null);
-    if (imageDropped) flashError(IMAGE_COLUMN_HINT);
     loadPool();
   }
 
@@ -550,47 +502,13 @@ export default function NewsletterAdmin({ session, employees = [] }) {
     if (!updateForm.title.trim() || !updateForm.description.trim())
       return flash("Title and description are required.");
 
-    const fields = {
-      title: updateForm.title,
-      description: updateForm.description,
-      category: updateForm.category,
-      update_date: updateForm.update_date,
-    };
-
-    if (editingUpdateId) {
-      const { error } = await supabase
-        .from("newsletter_updates")
-        .update({ ...fields, image_url: updateForm.image_url })
-        .eq("id", editingUpdateId);
-      if (error) {
-        if (!isMissingImageColumn(error))
-          return flashError(`Error: ${error.message}`);
-        // Retry without the image so the text edits still get saved.
-        const { error: retryError } = await supabase
-          .from("newsletter_updates")
-          .update(fields)
-          .eq("id", editingUpdateId);
-        if (retryError) return flashError(`Error: ${retryError.message}`);
-        flashError(IMAGE_COLUMN_HINT);
-      } else {
-        flash("Update saved ✓");
-      }
-    } else {
-      const { error } = await supabase
-        .from("newsletter_updates")
-        .insert([{ ...updateForm, approved: true }]);
-      if (error) {
-        if (!isMissingImageColumn(error))
-          return flashError(`Error: ${error.message}`);
-        const { error: retryError } = await supabase
-          .from("newsletter_updates")
-          .insert([{ ...fields, approved: true }]);
-        if (retryError) return flashError(`Error: ${retryError.message}`);
-        flashError(IMAGE_COLUMN_HINT);
-      } else {
-        flash("Update added ✓");
-      }
-    }
+    const fields = { ...updateForm, update_date: updateForm.update_date || null };
+    const table = supabase.from("newsletter_updates");
+    const { error } = editingUpdateId
+      ? await table.update(fields).eq("id", editingUpdateId)
+      : await table.insert({ ...fields, approved: true });
+    if (error) return flashError(`Error: ${error.message}`);
+    flash(editingUpdateId ? "Update saved ✓" : "Update added ✓");
     setUpdateForm(emptyUpdateForm);
     setEditingUpdateId(null);
     loadPool();
@@ -628,32 +546,33 @@ export default function NewsletterAdmin({ session, employees = [] }) {
   /* ---------------- New Hires ---------------- */
   const [hireForm, setHireForm] = useState({
     name: "",
-    department: "Sales",
+    department: "",
     title: "",
-    start_date: todayISO(),
+    start_date: "",
   });
 
   // Recent roster hires, newest first, to quick-add from
   const recentRoster = useMemo(
     () =>
       [...employees]
-        .filter((e) => e.hireDate)
-        .sort((a, b) => (a.hireDate < b.hireDate ? 1 : -1))
+        .filter((e) => e.actual_start_date)
+        .sort((a, b) => (a.actual_start_date < b.actual_start_date ? 1 : -1))
         .slice(0, 12),
-    []
+    [employees]
   );
 
   function addHire() {
-    if (!hireForm.name.trim()) return flash("New hire name is required.");
+    if (!hireForm.name.trim() || !hireForm.start_date || hireForm.start_date > todayISO())
+      return flashError("Enter the employee name and actual employment start date.");
     setNewHires((prev) => [
       ...prev,
       { ...hireForm, id: `${hireForm.name}-${prev.length}` },
     ]);
     setHireForm({
       name: "",
-      department: "Sales",
+      department: "",
       title: "",
-      start_date: todayISO(),
+      start_date: "",
     });
   }
 
@@ -661,11 +580,11 @@ export default function NewsletterAdmin({ session, employees = [] }) {
     setNewHires((prev) => [
       ...prev,
       {
-        id: `${emp.code}-${prev.length}`,
-        name: getEmployeeFullName(emp),
-        department: "Sales",
-        title: "Sales Executive",
-        start_date: emp.hireDate || todayISO(),
+        id: `${emp.employee_id}-${prev.length}`,
+        name: emp.employee_name,
+        department: emp.department,
+        title: emp.job_title,
+        start_date: emp.actual_start_date,
       },
     ]);
   }
@@ -677,17 +596,17 @@ export default function NewsletterAdmin({ session, employees = [] }) {
   /* ---------------- Celebrations (birthdays + anniversaries) ---------------- */
   const [birthdayForm, setBirthdayForm] = useState({
     name: "",
-    department: "Sales",
-    date: todayISO(),
+    department: "",
+    date: "",
   });
 
   function addBirthday() {
-    if (!birthdayForm.name.trim()) return flash("Birthday name is required.");
+    if (!birthdayForm.name.trim() || !birthdayForm.date) return flashError("Enter the name and confirmed birthday.");
     setBirthdays((prev) => [
       ...prev,
       { ...birthdayForm, id: `bday-${birthdayForm.name}-${prev.length}` },
     ]);
-    setBirthdayForm({ name: "", department: "Sales", date: todayISO() });
+    setBirthdayForm({ name: "", department: "", date: "" });
   }
 
   function removeBirthday(id) {
@@ -696,14 +615,14 @@ export default function NewsletterAdmin({ session, employees = [] }) {
 
   const [anniversaryForm, setAnniversaryForm] = useState({
     name: "",
-    department: "Sales",
+    department: "",
     years: 1,
-    start_date: todayISO(),
+    start_date: "",
   });
 
   function addAnniversary() {
-    if (!anniversaryForm.name.trim())
-      return flash("Anniversary name is required.");
+    if (!anniversaryForm.name.trim() || !anniversaryForm.start_date || anniversaryForm.start_date > todayISO())
+      return flashError("Enter the employee name and actual employment start date.");
     setAnniversaries((prev) => [
       ...prev,
       {
@@ -714,9 +633,9 @@ export default function NewsletterAdmin({ session, employees = [] }) {
     ]);
     setAnniversaryForm({
       name: "",
-      department: "Sales",
+      department: "",
       years: 1,
-      start_date: todayISO(),
+      start_date: "",
     });
   }
 
@@ -727,17 +646,17 @@ export default function NewsletterAdmin({ session, employees = [] }) {
   // Quick-add a roster anniversary — years are derived from hire date relative
   // to the issue year so the count is correct for the cycle being published.
   function quickAddAnniversary(emp) {
-    const years = emp.hireDate
-      ? Number(issueDate.slice(0, 4)) - Number(emp.hireDate.slice(0, 4))
+    const years = emp.actual_start_date
+      ? Number(issueDate.slice(0, 4)) - Number(emp.actual_start_date.slice(0, 4))
       : 0;
     setAnniversaries((prev) => [
       ...prev,
       {
-        id: `anniv-${emp.code}-${prev.length}`,
-        name: getEmployeeFullName(emp),
-        department: "Sales",
+        id: `anniv-${emp.employee_id}-${prev.length}`,
+        name: emp.employee_name,
+        department: emp.department,
         years,
-        start_date: emp.hireDate || todayISO(),
+        start_date: emp.actual_start_date,
       },
     ]);
   }
@@ -747,76 +666,53 @@ export default function NewsletterAdmin({ session, employees = [] }) {
   const anniversaryCandidates = useMemo(() => {
     const issueMonth = issueDate.slice(5, 7);
     return [...employees]
-      .filter((e) => e.hireDate && e.hireDate.slice(5, 7) === issueMonth)
-      .sort((a, b) => (a.hireDate < b.hireDate ? -1 : 1));
-  }, [issueDate]);
+      .filter((e) => e.actual_start_date && e.actual_start_date.slice(5, 7) === issueMonth && e.actual_start_date.slice(0, 4) < issueDate.slice(0, 4))
+      .sort((a, b) => (a.actual_start_date < b.actual_start_date ? -1 : 1));
+  }, [employees, issueDate]);
 
   /* ---------------- Generate (save issue snapshot) ---------------- */
-  const [generating, setGenerating] = useState(false);
-
   async function generateIssue() {
+    if (!draftLoaded || poolStatus !== "ready") return;
     setGenerating(true);
-    const generated_content = JSON.stringify({
-      newHires,
-      birthdays,
-      anniversaries,
-      reviewIds: reviews.map((r) => r.id),
-      shoutoutIds: shoutouts.map((s) => s.id),
-      updateIds: orderedUpdates.map((u) => u.id),
-    });
-    const { error } = await supabase.from("newsletter_issues").insert([
-      {
-        issue_name: issueName,
-        issue_date: issueDate,
-        joke,
-        generated_content,
-      },
-    ]);
-    setGenerating(false);
-    if (error) return flashError(`Error saving issue: ${error.message}`);
-
-    // Mark the published joke as used so rotation favors fresh ones next time.
-    if (jokeId) {
-      await supabase
-        .from("newsletter_jokes")
-        .update({
-          used_count: (currentJoke?.used_count || 0) + 1,
-          last_used_at: new Date().toISOString(),
-        })
-        .eq("id", jokeId);
+    try {
+      await queueDraftSave(draft, true);
+      const { error } = await supabase.rpc("ats_admin_publish_newsletter", {
+        p_issue: {
+          issue_name: issueName,
+          issue_date: issueDate,
+          joke,
+          generated_content: JSON.stringify({
+            newHires, birthdays, anniversaries,
+            reviewIds: reviews.map((r) => r.id),
+            shoutoutIds: shoutouts.map((s) => s.id),
+            updateIds: orderedUpdates.map((u) => u.id),
+          }),
+        },
+        p_joke_id: jokeId,
+        p_draft_updated_at: revision.current,
+      });
+      if (error) throw error;
+      revision.current = null;
+      savedDraft.current = JSON.stringify({
+        ...draft, newHires: [], birthdays: [], anniversaries: [], updateOrder: [],
+      });
+      setNewHires([]);
+      setBirthdays([]);
+      setAnniversaries([]);
+      setUpdateOrder([]);
+      setDraftStatus("");
+      flash("Issue published. Open the Published Newsletter tab to view it.");
+      await loadPool();
+    } catch (error) {
+      flashError(`Error saving issue: ${error.message}`);
+    } finally {
+      setGenerating(false);
     }
-
-    flash("Issue generated & saved ✓ — live at /newsletter");
-    // Items in this issue are now "published"; clear the desk (and the saved
-    // draft, both local and shared) for the next cycle.
-    clearDraft();
-    clearCloudDraft();
-    setDraftStatus("");
-    setNewHires([]);
-    setBirthdays([]);
-    setAnniversaries([]);
-    setUpdateOrder([]);
-    loadPool();
-    loadJokes();
   }
 
   /* ---------------- Export PDF ---------------- */
   function exportPDF() {
     window.print();
-  }
-
-  /* ---------------- Email Distribution ---------------- */
-  function emailNewsletter() {
-    const recipients = employees
-      .map((e) => e.email)
-      .filter(Boolean)
-      .join(",");
-    const link = `${window.location.origin}/newsletter`;
-    const subject = encodeURIComponent(issueName);
-    const body = encodeURIComponent(
-      `Team,\n\nThe latest issue of the Orion Insider is out. Read it here:\n${link}\n\n${joke}\n\n— Orion Wholesale`
-    );
-    window.location.href = `mailto:?bcc=${recipients}&subject=${subject}&body=${body}`;
   }
 
   // Copy an email-safe version of the newsletter to the clipboard as rich HTML
@@ -832,12 +728,12 @@ export default function NewsletterAdmin({ session, employees = [] }) {
       birthdays,
       anniversaries,
       shoutouts,
-      departments: NEW_HIRE_DEPARTMENTS,
     });
     const text = buildNewsletterEmailText({
       issueName,
       joke,
-      link: `${window.location.origin}/newsletter`,
+      updates: orderedUpdates,
+      reviews, shoutouts, newHires, birthdays, anniversaries,
     });
     try {
       await navigator.clipboard.write([
@@ -864,28 +760,16 @@ export default function NewsletterAdmin({ session, employees = [] }) {
   // the dark masthead survive, because the client receives a flat image instead
   // of HTML it can sanitize.
   //
-  // A flat image can't hold clickable regions, so we also put an HTML flavor on
-  // the clipboard: the same image (inlined as a data URI) followed by a real
-  // clickable button bar. Rich clients like Outlook prefer the HTML and render
-  // the picture *plus* working "Refer Someone" / "Open Jobs" links; image-only
-  // targets fall back to the plain PNG.
+  // Rich clipboard clients can also show a link to the public careers site.
   async function copyAsImage() {
     const node = previewRef.current;
     if (!node) return;
     setStatus("Rendering image…");
     const CAREERS_URL = "https://join-orion.com/careers";
-    // Build the HTML flavor: inlined image + a two-button CTA bar beneath it.
     const buildHtml = (dataUrl, width) => `
 <div style="font:400 14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;">
   <img src="${dataUrl}" width="${width}" style="display:block;width:${width}px;max-width:100%;border:0;" alt="Orion Insider newsletter" />
-  <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:14px 0 4px;"><tr>
-    <td style="padding-right:10px;">
-      <a href="${CAREERS_URL}" style="display:inline-block;padding:11px 22px;border-radius:8px;background:#f59e0b;color:#020617;font:700 14px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;text-decoration:none;">Refer Someone</a>
-    </td>
-    <td>
-      <a href="${CAREERS_URL}" style="display:inline-block;padding:11px 22px;border-radius:8px;border:1.5px solid #f59e0b;color:#b45309;font:700 14px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;text-decoration:none;">Open Jobs</a>
-    </td>
-  </tr></table>
+  <p><a href="${CAREERS_URL}" style="color:#b45309;font-weight:bold;">View Careers</a></p>
 </div>`;
     const blobToDataUrl = (b) =>
       new Promise((resolve, reject) => {
@@ -942,7 +826,7 @@ export default function NewsletterAdmin({ session, employees = [] }) {
               Newsletter Dashboard
             </h1>
             <p className="text-sm text-slate-500">
-              Forms → Preview → Export / Send
+              Draft, preview and export
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -980,28 +864,30 @@ export default function NewsletterAdmin({ session, employees = [] }) {
             )}
             <button
               onClick={generateIssue}
-              disabled={generating}
+              disabled={generating || !draftLoaded || poolStatus !== "ready"}
               className={btnPrimary}
             >
               {generating ? "Generating…" : "Generate"}
             </button>
-            <button onClick={exportPDF} className={btnGhost}>
+            <button onClick={exportPDF} disabled={!draftLoaded || poolStatus !== "ready"} className={btnGhost}>
               Export PDF
             </button>
-            <button onClick={copyForEmail} className={btnGhost}>
+            <button onClick={copyForEmail} disabled={!draftLoaded || poolStatus !== "ready"} className={btnGhost}>
               Copy for Email
             </button>
-            <button onClick={copyAsImage} className={btnGhost}>
+            <button onClick={copyAsImage} disabled={!draftLoaded || poolStatus !== "ready"} className={btnGhost}>
               Copy as Image
             </button>
-            <button onClick={emailNewsletter} className={btnGhost}>
-              Email to Employees
-            </button>
+
           </div>
         </div>
       </div>
 
-      <div className="mx-auto grid max-w-7xl gap-6 px-6 py-6 lg:grid-cols-[420px_1fr]">
+      {poolStatus === "error" && (
+        <p role="alert" className="no-print p-4">Newsletter content could not be loaded. <button className="underline" onClick={loadPool}>Retry</button></p>
+      )}
+      {rosterError && <p role="alert" className="no-print p-4">The workforce roster could not be loaded.</p>}
+      <fieldset disabled={!draftLoaded || generating || poolStatus !== "ready"} className="mx-auto grid max-w-7xl gap-6 px-6 py-6 lg:grid-cols-[420px_1fr]">
         {/* ---------- Left: data forms ---------- */}
         <div className="no-print space-y-4">
           <div className="flex flex-wrap gap-2">
@@ -1026,16 +912,16 @@ export default function NewsletterAdmin({ session, employees = [] }) {
               <div className="space-y-4">
                 <h2 className="text-lg font-bold">Issue Setup</h2>
                 <div>
-                  <label className={labelCls}>Issue Name</label>
-                  <input
+                  <label htmlFor="newsletter-issue-name" className={labelCls}>Issue Name</label>
+                  <input id="newsletter-issue-name"
                     className={inputCls}
                     value={issueName}
                     onChange={(e) => setIssueName(e.target.value)}
                   />
                 </div>
                 <div>
-                  <label className={labelCls}>Issue Date</label>
-                  <input
+                  <label htmlFor="newsletter-issue-date" className={labelCls}>Issue Date</label>
+                  <input id="newsletter-issue-date"
                     type="date"
                     className={inputCls}
                     value={issueDate}
@@ -1043,12 +929,12 @@ export default function NewsletterAdmin({ session, employees = [] }) {
                   />
                 </div>
                 <div>
-                  <label className={labelCls}>Opening Joke</label>
-                  <textarea
+                  <label htmlFor="newsletter-joke" className={labelCls}>Opening Joke</label>
+                  <textarea id="newsletter-joke"
                     rows={3}
                     className={inputCls}
                     value={joke}
-                    onChange={(e) => setJoke(e.target.value)}
+                    onChange={(e) => { setJoke(e.target.value); setJokeId(null); }}
                   />
                   <div className="mt-2 flex items-center gap-3">
                     <button
@@ -1240,6 +1126,22 @@ export default function NewsletterAdmin({ session, employees = [] }) {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className={labelCls}>Employee Name *</label>
+                    <select
+                      aria-label="Select an employee from the current workforce"
+                      className={inputCls}
+                      value=""
+                      onChange={(event) => {
+                        const employee = employees.find((row) => row.employee_id === event.target.value);
+                        if (employee) setShoutForm({
+                          ...shoutForm, employee_name: employee.employee_name, department: employee.department ?? "",
+                        });
+                      }}
+                    >
+                      <option value="">Choose from workforce</option>
+                      {employees.map((employee) => (
+                        <option key={employee.employee_id} value={employee.employee_id}>{employee.employee_name}</option>
+                      ))}
+                    </select>
                     <input
                       className={inputCls}
                       value={shoutForm.employee_name}
@@ -1263,7 +1165,8 @@ export default function NewsletterAdmin({ session, employees = [] }) {
                         })
                       }
                     >
-                      {NEW_HIRE_DEPARTMENTS.map((d) => (
+                      <option value="">Unspecified</option>
+                      {departmentOptions.map((d) => (
                         <option key={d}>{d}</option>
                       ))}
                     </select>
@@ -1448,8 +1351,8 @@ export default function NewsletterAdmin({ session, employees = [] }) {
                   </div>
                 </div>
                 <div>
-                  <label className={labelCls}>Title *</label>
-                  <input
+                  <label htmlFor="newsletter-update-title" className={labelCls}>Title *</label>
+                  <input id="newsletter-update-title"
                     className={inputCls}
                     value={updateForm.title}
                     onChange={(e) =>
@@ -1458,8 +1361,8 @@ export default function NewsletterAdmin({ session, employees = [] }) {
                   />
                 </div>
                 <div>
-                  <label className={labelCls}>Description *</label>
-                  <textarea
+                  <label htmlFor="newsletter-update-description" className={labelCls}>Description *</label>
+                  <textarea id="newsletter-update-description"
                     rows={3}
                     className={inputCls}
                     value={updateForm.description}
@@ -1641,7 +1544,8 @@ export default function NewsletterAdmin({ session, employees = [] }) {
                         setHireForm({ ...hireForm, department: e.target.value })
                       }
                     >
-                      {NEW_HIRE_DEPARTMENTS.map((d) => (
+                      <option value="">Unspecified</option>
+                      {departmentOptions.map((d) => (
                         <option key={d}>{d}</option>
                       ))}
                     </select>
@@ -1679,12 +1583,12 @@ export default function NewsletterAdmin({ session, employees = [] }) {
                   <div className="flex flex-wrap gap-2">
                     {recentRoster.map((emp) => (
                       <button
-                        key={emp.code}
+                        key={emp.employee_id}
                         type="button"
                         onClick={() => quickAddFromRoster(emp)}
                         className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700 hover:bg-slate-50"
                       >
-                        + {getEmployeeFullName(emp)}
+                        + {emp.employee_name}
                       </button>
                     ))}
                   </div>
@@ -1753,7 +1657,8 @@ export default function NewsletterAdmin({ session, employees = [] }) {
                           })
                         }
                       >
-                        {NEW_HIRE_DEPARTMENTS.map((d) => (
+                        <option value="">Unspecified</option>
+                      {departmentOptions.map((d) => (
                           <option key={d}>{d}</option>
                         ))}
                       </select>
@@ -1852,7 +1757,8 @@ export default function NewsletterAdmin({ session, employees = [] }) {
                           })
                         }
                       >
-                        {NEW_HIRE_DEPARTMENTS.map((d) => (
+                        <option value="">Unspecified</option>
+                      {departmentOptions.map((d) => (
                           <option key={d}>{d}</option>
                         ))}
                       </select>
@@ -1888,14 +1794,14 @@ export default function NewsletterAdmin({ session, employees = [] }) {
                       <div className="flex flex-wrap gap-2">
                         {anniversaryCandidates.map((emp) => (
                           <button
-                            key={emp.code}
+                            key={emp.employee_id}
                             type="button"
                             onClick={() => quickAddAnniversary(emp)}
                             className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700 hover:bg-slate-50"
                           >
-                            + {getEmployeeFullName(emp)} (
+                            + {emp.employee_name} (
                             {Number(issueDate.slice(0, 4)) -
-                              Number(emp.hireDate.slice(0, 4))}
+                              Number(emp.actual_start_date.slice(0, 4))}
                             y)
                           </button>
                         ))}
@@ -1939,8 +1845,7 @@ export default function NewsletterAdmin({ session, employees = [] }) {
           <p className="text-xs text-slate-400">
             Reviews, shout-outs and updates save to Supabase instantly and
             appear in the preview. Click <strong>Generate</strong> to publish
-            the current set (joke + new hires + everything in this preview) to{" "}
-            <code>/newsletter</code>. Published items are tied to that issue, so
+            the current preview to the private Published Newsletter tab. Published items are tied to that issue, so
             the next time you open this page you start fresh with only the new
             content for the next cycle.
           </p>
@@ -1957,10 +1862,9 @@ export default function NewsletterAdmin({ session, employees = [] }) {
             birthdays={birthdays}
             anniversaries={anniversaries}
             shoutouts={shoutouts}
-            session={session}
           />
         </div>
-      </div>
+      </fieldset>
     </div>
   );
 }

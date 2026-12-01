@@ -1,0 +1,24 @@
+@media print {
+  body:has(#newsletter-print),
+  body:has(#newsletter-print) #newsletter-print {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  body:has(#newsletter-print) :not(#newsletter-print):not(#newsletter-print *):not(:has(#newsletter-print)) {
+    display: none !important;
+  }
+
+  body:has(#newsletter-print) :has(#newsletter-print) {
+    display: block !important;
+    background: white !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    min-height: 0 !important;
+    max-width: none !important;
+  }
+
+  #newsletter-print article {
+    break-inside: avoid;
+  }
+}

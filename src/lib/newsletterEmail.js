@@ -1,3 +1,5 @@
+import { groupNewsletterHires, REFERRAL_REWARDS } from "./newsletter.js";
+
 // Builds an email-safe HTML version of the Orion Insider newsletter.
 //
 // The on-screen newsletter (components/NewsletterContent.jsx) is styled with
@@ -122,16 +124,9 @@ function peopleList(people, renderMeta) {
   );
 }
 
-function buildHires(newHires, departments) {
-  // Only departments that actually hired get a card; if nobody was hired at
-  // all the section is dropped. Mirrors NewsletterContent.
-  const blocks = departments
-    .map((dept) => ({
-      dept,
-      inDept: newHires.filter((h) => h.department === dept),
-    }))
-    .filter(({ inDept }) => inDept.length > 0)
-    .map(({ dept, inDept }) => {
+function buildHires(newHires) {
+  const blocks = groupNewsletterHires(newHires)
+    .map(([dept, inDept]) => {
       const inner = peopleList(inDept, (h) => {
         const title = h.title
           ? `<span style="color:${SLATE_600};"> — ${esc(h.title)}</span>`
@@ -201,16 +196,14 @@ function buildShoutouts(shoutouts) {
 }
 
 function buildReferral() {
-  // Light pills: tinted background with matching dark text, so they stay
-  // readable even if a client strips text colors (white-on-color would vanish).
-  const pill = (bg, color, text) =>
-    `<span style="display:inline-block;margin:0 6px 6px 0;padding:6px 12px;border-radius:999px;background:${bg};color:${color};font:600 13px/1 ${FONT};">${text}</span>`;
   const inner = `
     <p style="margin:0;font:600 11px/1.4 ${FONT};text-transform:uppercase;letter-spacing:3px;color:${AMBER_DARK};">Grow The Team</p>
     <h2 style="margin:6px 0 0;font:800 26px/1.2 ${FONT};color:${INK};">Employee Referral Program</h2>
     <div style="width:48px;height:2px;background:${AMBER};margin:12px 0 18px;"></div>
     <p style="margin:0 0 16px;font:400 15px/1.6 ${FONT};color:${SLATE_600};max-width:520px;">Great people know great people. Help us build the best team in the industry by referring qualified candidates to Orion Wholesale, Taylor Customs, and our warehouse operations.</p>
-    ${pill("#dcfce7", "#166534", "$100 when they start")}${pill("#fef3c7", AMBER_DARK, "$150 after 90 days")}${pill("#ede9fe", "#6d28d9", "$250 total")}
+    ${REFERRAL_REWARDS.map(({ label, total, milestones, eligibility }) =>
+      `<p><strong>${esc(label)} — ${esc(total)}</strong><br>${esc(milestones)}${eligibility ? `<br>${esc(eligibility)}` : ""}</p>`
+    ).join("")}
     <div style="margin-top:18px;">
       <a href="https://join-orion.com/careers" style="display:inline-block;padding:11px 22px;border-radius:8px;background:${AMBER};color:${INK};font:700 14px/1 ${FONT};text-decoration:none;">View Careers</a>
     </div>`;
@@ -229,7 +222,6 @@ export function buildNewsletterEmailHTML({
   birthdays = [],
   anniversaries = [],
   shoutouts = [],
-  departments = [],
 } = {}) {
   // Light masthead: dark text on white. Email clients (notably Gmail's paste
   // sanitizer) often strip light text colors while keeping dark backgrounds,
@@ -255,7 +247,7 @@ export function buildNewsletterEmailHTML({
       ${jokeSection}
       ${buildUpdates(updates)}
       ${buildReviews(reviews)}
-      ${buildHires(newHires, departments)}
+      ${buildHires(newHires)}
       ${buildCelebrations(birthdays, anniversaries)}
       ${buildShoutouts(shoutouts)}
       ${buildReferral()}
@@ -263,19 +255,23 @@ export function buildNewsletterEmailHTML({
   </td></tr></table>`;
 }
 
-// Plain-text fallback used as the text/plain clipboard flavor (and for clients
-// that ignore HTML). Keeps the joke and a link rather than a flattened layout.
-export function buildNewsletterEmailText({ issueName, joke, link } = {}) {
+// Plain-text clipboard flavor for email clients that strip rich formatting.
+export function buildNewsletterEmailText({
+  issueName, joke, updates = [], reviews = [], shoutouts = [],
+  newHires = [], birthdays = [], anniversaries = [],
+} = {}) {
+  const sections = [
+    ["Company updates", updates.map((row) => `${row.title} — ${row.description}`)],
+    ["Customer reviews", reviews.map((row) => [row.reviewer_name, row.review_text, row.response].filter(Boolean).join(" — "))],
+    ["Team shout-outs", shoutouts.map((row) => `${row.employee_name} — ${row.shoutout_text}`)],
+    ["New team members", newHires.map((row) => [row.name, row.department, row.title, row.start_date].filter(Boolean).join(" · "))],
+    ["Birthdays", birthdays.map((row) => [row.name, formatMonthDay(row.date)].filter(Boolean).join(" · "))],
+    ["Anniversaries", anniversaries.map((row) => `${row.name} · ${row.years} years`)],
+    ["Referral rewards", REFERRAL_REWARDS.map((row) => [row.label, row.total, row.milestones, row.eligibility].filter(Boolean).join(" · "))],
+  ];
   return [
-    "Team,",
-    "",
-    `The latest issue of the Orion Insider — ${issueName} — is out.`,
-    link ? `Read it here: ${link}` : "",
-    "",
+    issueName || "Orion Insider",
     joke || DEFAULT_JOKE,
-    "",
-    "— Orion Wholesale",
-  ]
-    .filter((l) => l !== null && l !== undefined)
-    .join("\n");
+    ...sections.filter(([, lines]) => lines.length).map(([title, lines]) => [title, ...lines].join("\n")),
+  ].join("\n\n");
 }
