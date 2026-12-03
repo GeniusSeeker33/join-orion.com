@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { track } from "@vercel/analytics";
 import { supabase } from "./lib/supabaseClient";
 import VisitorCounter from "./VisitorCounter";
+import { warehouseManager } from "./components/recruitment/warehouseManager";
 import {
   ArrowLeft,
   ArrowRight,
@@ -59,7 +60,12 @@ export default function CareersPage() {
   const [submitMessage, setSubmitMessage] = useState("");
   const [referralCode, setReferralCode] = useState(() => new URLSearchParams(window.location.search).get('ref') || '');
 
+  const warehouseDeepLink = new URLSearchParams(window.location.search).get("job") === warehouseManager.jobId;
+  const warehouseHandoffPending = warehouseDeepLink &&
+    !jobs.some(job => job.id === warehouseManager.jobId);
+
   useEffect(() => {
+    if (!supabase) return;
     let cancelled = false;
     (async () => {
       const { data, error } = await supabase
@@ -339,6 +345,17 @@ export default function CareersPage() {
                   Apply to another role
                 </button>
               </div>
+            ) : warehouseHandoffPending ? (
+              <p role="status">
+                {!supabase || jobsStatus === "error"
+                  ? "We couldn't check position availability."
+                  : jobsStatus === "loading"
+                    ? "Checking position availability…"
+                    : "This position is not currently accepting applications."}
+                {(!supabase || jobsStatus !== "loading") && (
+                  <> <a className="underline" href="/careers">Browse open roles</a></>
+                )}
+              </p>
             ) : (
               <form onSubmit={handleSubmit}>
                 <div className="mb-6 flex items-start justify-between gap-4">
