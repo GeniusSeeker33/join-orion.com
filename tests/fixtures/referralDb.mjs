@@ -15,6 +15,7 @@ export async function createReferralDb() {
   await db.exec("insert into admin_users values('admin@example.test','admin',true)");
   await db.query("insert into job_postings values($1,'Sales Executive','Sales',true),($2,'Sales Trainer','Sales',true)", [id(10), id(11)]);
   await db.exec(await readFile(new URL('../../supabase/migrations/20261116135929_sales_employee_referrals.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20261207234000_sales_referral_share_proof.sql', import.meta.url), 'utf8'));
   return db;
 }
 export async function asUser(db, n) {

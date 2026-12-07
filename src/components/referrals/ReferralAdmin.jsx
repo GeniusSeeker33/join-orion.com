@@ -1,3 +1,4 @@
+import { AdminShareProof } from './ShareProof';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabaseClient';
@@ -59,6 +60,7 @@ export default function ReferralAdmin() {
         {!data.claims.length && <p className="ref-muted">Referrals appear here when candidates submit a valid code with their application.</p>}
         {claim && <HireForm key={`${claim.id}-${claim.revision}`} claim={claim} today={data.today} busy={busy} onClose={() => setClaimId('')} onSave={args => mutate('save_sales_referral_hire', args)} onDisqualify={args => mutate('disqualify_sales_referral', args)} />}
       </section>
+      <AdminShareProof onReviewed={load} />
       <section className="ref-card"><h2>Milestones and payroll</h2><p className="ref-banner">Verify both employees are still employed before approving each milestone and again when recording payment. This page records payroll payments; it does not transfer money.</p>
         <label><input type="checkbox" checked={dueOnly} onChange={e => setDueOnly(e.target.checked)} />Show unpaid milestones due now</label>
         <div className="ref-table-wrap"><table><thead><tr><th>Referral</th><th>Milestone</th><th>Due</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody>{data.milestones.filter(m => !dueOnly || (m.state !== 'paid' && m.due_on <= data.today)).map(m => {

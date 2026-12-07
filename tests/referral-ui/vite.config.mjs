@@ -6,6 +6,10 @@ import { createReferralDb, asUser, seedEmployee, id } from '../fixtures/referral
 const db = await createReferralDb();
 await seedEmployee(db);
 const signatures = {
+  read_my_sales_share_proof: [], list_sales_share_proof: [],
+  submit_sales_share_proof: ['p_channel','p_mime','p_base64'],
+  download_sales_share_proof: ['p_submission'],
+  review_sales_share_proof: ['p_submission','p_approve','p_note'],
   read_my_sales_referral: [], read_sales_referral_admin: [], validate_sales_referral: ['p_code','p_job'],
   save_sales_referral_employee: ['p_id','p_revision','p_name','p_email','p_started_on','p_last_employed_on','p_sales_eligible','p_sharing_enabled','p_code'],
   save_sales_referral_hire: ['p_claim','p_revision','p_hired_on','p_last_employed_on','p_sales_role_confirmed'],
