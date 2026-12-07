@@ -2,47 +2,43 @@ import React, { useEffect, useState } from "react";
 import { Eye } from "lucide-react";
 import { supabase } from "./lib/supabaseClient";
 
-// Cache counts per page for the lifetime of the loaded app so a single visit
-// is only ever tallied once — this also neutralizes React StrictMode's
-// double-invoked effects in development.
-const sessionCounts = {};
+// Share each page's in-flight request so remounts can display the same count
+// without counting the visit again.
+const visitRequests = new Map();
+
+function countVisit(page) {
+  if (!visitRequests.has(page)) {
+    const request = (async () => {
+      try {
+        const { data, error } = await supabase.rpc("bump_visitor_count", { page_key: page });
+        if (error) throw error;
+        const count = Number(data);
+        if (data == null || !Number.isFinite(count) || count < 0) throw new Error("Invalid visit count");
+        return count;
+      } catch (error) {
+        console.error("Visitor count error:", error);
+        visitRequests.delete(page);
+        return null;
+      }
+    })();
+    visitRequests.set(page, request);
+  }
+  return visitRequests.get(page);
+}
 
 export default function VisitorCounter({ page, className = "" }) {
-  const [count, setCount] = useState(
-    typeof sessionCounts[page] === "number" && sessionCounts[page] >= 0
-      ? sessionCounts[page]
-      : null
-  );
+  const [result, setResult] = useState(null);
 
   useEffect(() => {
-    let cancelled = false;
-
-    // Already counted (or counting) this page during this session — reuse it.
-    if (sessionCounts[page] != null) {
-      if (sessionCounts[page] >= 0) setCount(sessionCounts[page]);
-      return;
-    }
-
-    // Claim the slot synchronously so a second effect invocation can't double-bump.
-    sessionCounts[page] = -1;
-
-    (async () => {
-      const { data, error } = await supabase.rpc("bump_visitor_count", { page_key: page });
-      if (error) {
-        console.error("Visitor count error:", error);
-        sessionCounts[page] = null; // allow a retry on next mount
-        return;
-      }
-      const next = Number(data);
-      sessionCounts[page] = next;
-      if (!cancelled) setCount(next);
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    if (!supabase) return;
+    let active = true;
+    countVisit(page).then(count => {
+      if (active) setResult({ page, count });
+    });
+    return () => { active = false; };
   }, [page]);
 
+  const count = result?.page === page ? result.count : null;
   if (count == null) return null;
 
   return (

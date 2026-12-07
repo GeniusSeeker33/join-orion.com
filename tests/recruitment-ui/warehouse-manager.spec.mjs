@@ -15,11 +15,14 @@ const warehouse = {
 };
 const sales = { ...warehouse, id: "sales-fixture", title: "Sales Executive" };
 
-async function mockDatabase(page, { landing = () => [warehouse], careers = [warehouse], submissions } = {}) {
+async function mockDatabase(page, { landing = () => [warehouse], careers = [warehouse], submissions, visitorPages } = {}) {
   const queries = [];
   await page.route("**/rest/v1/**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith("/rpc/bump_visitor_count")) return route.fulfill({ json: 1 });
+    if (url.pathname.endsWith("/rpc/bump_visitor_count")) {
+      visitorPages?.push(route.request().postDataJSON().page_key);
+      return route.fulfill({ json: 42 });
+    }
     if (submissions && url.pathname === "/rest/v1/candidate_applications") {
       expect(route.request().method()).toBe("POST");
       submissions.push(...route.request().postDataJSON());
@@ -50,9 +53,12 @@ const campaign = {
 for (const viewport of [{ width: 1440, height: 1000 }, { width: 375, height: 812 }]) {
   test(`renders and hands off to Careers at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    const queries = await mockDatabase(page);
+    const visitorPages = [];
+    const queries = await mockDatabase(page, { visitorPages });
     await page.goto(`/warehouse-manager?${new URLSearchParams({ ...campaign, job: "wrong" })}`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Have you built what we're building?");
+    await expect(page.getByRole("contentinfo").getByText("42 visits")).toBeVisible();
+    expect(visitorPages).toEqual(["warehouse_manager"]);
     for (const fact of [warehouse.pay, warehouse.location, warehouse.hours, warehouse.employment_type]) {
       await expect(page.getByText(fact, { exact: true })).toBeVisible();
     }

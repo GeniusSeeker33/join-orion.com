@@ -2,5 +2,5 @@ import RecruitmentLandingPage from "./components/recruitment/RecruitmentLandingP
 import { warehouseManager } from "./components/recruitment/warehouseManager";
 
 export default function WarehouseManagerPage() {
-  return <RecruitmentLandingPage config={warehouseManager} />;
+  return <RecruitmentLandingPage config={warehouseManager} visitorPage="warehouse_manager" />;
 }
