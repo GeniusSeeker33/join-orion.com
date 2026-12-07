@@ -2,6 +2,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "./lib/supabaseClient";
+import { warehouseManager } from "./components/recruitment/warehouseManager";
+import { WarehouseManagerAnswerSummary } from "./components/recruitment/WarehouseManagerQuestions.jsx";
 
 const ADMIN_EMAIL = "desiree@orionwholesaleonline.com";
 
@@ -20,7 +22,9 @@ const CANDIDATE_FIELDS = [
   "last_name",
   "email",
   "phone",
+  "position_id",
   "position_title",
+  "screening_answers",
   "status",
   "source",
   "created_at",
@@ -672,6 +676,13 @@ export default function RecruitingDashboard() {
                       "No cover letter submitted."}
                   </p>
                 </div>
+
+                {selectedCandidate.position_id === warehouseManager.jobId && (
+                  <section className="mt-6" aria-labelledby="warehouse-answers-heading">
+                    <h3 id="warehouse-answers-heading" className="font-semibold text-amber-300">Warehouse Manager screening answers</h3>
+                    <WarehouseManagerAnswerSummary screening={selectedCandidate.screening_answers} />
+                  </section>
+                )}
 
                 <div className="mt-6">
                   <h3 className="font-semibold text-amber-300">

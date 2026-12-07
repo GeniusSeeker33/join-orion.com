@@ -4,6 +4,8 @@ import { track } from "@vercel/analytics";
 import { supabase } from "./lib/supabaseClient";
 import VisitorCounter from "./VisitorCounter";
 import { warehouseManager } from "./components/recruitment/warehouseManager";
+import WarehouseManagerQuestions from "./components/recruitment/WarehouseManagerQuestions.jsx";
+import { warehouseManagerAnswers } from "./components/recruitment/warehouseManagerQuestions.js";
 import {
   ArrowLeft,
   ArrowRight,
@@ -49,6 +51,7 @@ const initialForm = {
   positionId: "",
   positionTitle: "",
   coverLetter: "",
+  warehouseAnswers: {},
   resumeFile: null
 };
 
@@ -123,7 +126,8 @@ export default function CareersPage() {
     setForm((prev) => ({
       ...prev,
       positionId: job.id,
-      positionTitle: job.title
+      positionTitle: job.title,
+      warehouseAnswers: prev.positionId === job.id ? prev.warehouseAnswers : {}
     }));
     track("candidate_position_select", { position: job.title });
     const formEl = document.getElementById("candidate-form");
@@ -136,7 +140,7 @@ export default function CareersPage() {
   };
 
   const clearJobSelection = () => {
-    setForm((prev) => ({ ...prev, positionId: "", positionTitle: "" }));
+    setForm((prev) => ({ ...prev, positionId: "", positionTitle: "", warehouseAnswers: {} }));
     document.getElementById("open-roles")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -156,6 +160,13 @@ export default function CareersPage() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    const warehouseApplication = form.positionId === warehouseManager.jobId;
+    const screening = warehouseApplication ? warehouseManagerAnswers(form.warehouseAnswers) : null;
+    if (warehouseApplication && !screening) {
+      setSubmitStatus("error");
+      setSubmitMessage("Please answer all Warehouse Manager screening questions before submitting.");
+      return;
+    }
     setSubmitStatus("loading");
     setSubmitMessage("");
 
@@ -204,6 +215,7 @@ export default function CareersPage() {
       cover_letter: form.coverLetter.trim() || null,
       status: "new"
     };
+    if (screening) payload.screening_answers = screening;
     if (normalizedReferral) payload.employee_referral_code = normalizedReferral;
 
     const { error } = await supabase.from("candidate_applications").insert([payload]);
@@ -445,6 +457,12 @@ export default function CareersPage() {
                   <input name="employeeReferralCode" maxLength={64} value={referralCode} onChange={e => setReferralCode(e.target.value)} aria-describedby="referral-help" className="mt-2 w-full rounded-lg border border-white/20 bg-black/40 px-4 py-3 text-white" />
                   <span id="referral-help" className="mt-2 block text-xs font-normal text-white/70">For eligible Sales positions only. Enter the code shared by an Orion Sales employee. The first valid code submitted receives credit and cannot be changed afterward.</span>
                 </label>
+                {form.positionId === warehouseManager.jobId && (
+                  <WarehouseManagerQuestions answers={form.warehouseAnswers} onChange={(id, value) => {
+                    setForm(previous => ({ ...previous, warehouseAnswers: { ...previous.warehouseAnswers, [id]: value } }));
+                  }} />
+                )}
+
                 {submitMessage && submitStatus === "error" && (
                   <div className="mt-5 rounded-md border border-red-400/50 bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-200">
                     {submitMessage}
