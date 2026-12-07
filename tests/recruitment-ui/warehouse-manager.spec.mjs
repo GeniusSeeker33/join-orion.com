@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { warehouseManagerQuestions } from "../../src/components/recruitment/warehouseManagerQuestions.js";
 
 const id = "5c2ce199-f699-4e7c-bf28-6fc1ff20bae3";
 const warehouse = {
@@ -128,9 +129,11 @@ test("existing Sales Executive route still links to its own Careers selection", 
   await expect(apply).toHaveAttribute("href", /job=sales-fixture/);
   await apply.click();
   await expect(page.locator("#candidate-form")).toContainText("Sales Executive");
+  await expect(page.getByRole("heading", { name: "Warehouse Manager screening questions" })).toHaveCount(0);
 });
 
-test("Warehouse Manager submits through the existing Careers form with campaign attribution", async ({ page }) => {
+test("Warehouse Manager submits ten screening answers and campaign attribution in one application", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 850 });
   const submissions = [];
   await mockDatabase(page, { submissions });
   await page.route("https://recruitment-test.supabase.co/functions/v1/send-candidate-confirmation",
@@ -144,7 +147,35 @@ test("Warehouse Manager submits through the existing Careers form with campaign 
   await form.getByLabel(/Last Name/).fill("Applicant");
   await form.getByLabel(/Email/).fill("warehouse@example.test");
   await form.getByLabel(/Phone/).fill("2025550101");
-  await form.getByRole("button", { name: "Apply for Warehouse Manager" }).click();
+  const submit = form.getByRole("button", { name: "Apply for Warehouse Manager" });
+  await submit.click();
+  expect(submissions).toHaveLength(0);
+
+  const answers = {};
+  for (const question of warehouseManagerQuestions) {
+    if (question.type === "written") {
+      const answer = "I led scanner training and measured picking accuracy. Errors fell by 20 percent.";
+      await form.getByRole("textbox", { name: question.prompt }).fill(answer);
+      answers[question.id] = answer;
+      continue;
+    }
+    const group = form.getByRole("group", { name: question.prompt, exact: true });
+    if (question.type === "multiple_select") {
+      const first = group.getByRole("checkbox").first();
+      await first.check();
+      await group.getByRole("checkbox", { name: "None of the above" }).check();
+      await expect(first).not.toBeChecked();
+      answers[question.id] = [question.exclusiveOptionId];
+    } else if (question.type === "yes_no") {
+      await group.getByRole("radio", { name: "No", exact: true }).check();
+      answers[question.id] = false;
+    } else {
+      await group.getByRole("radio").first().check();
+      answers[question.id] = question.options[0].id;
+    }
+  }
+  expect(Object.keys(answers)).toHaveLength(10);
+  await submit.click();
   await expect(form.getByRole("heading", { name: "Application Received" })).toBeVisible();
   expect(submissions).toHaveLength(1);
   expect(submissions[0]).toMatchObject({
@@ -156,5 +187,38 @@ test("Warehouse Manager submits through the existing Careers form with campaign 
     utm_content: campaign.utm_content,
   });
   expect(submissions[0]).not.toHaveProperty("screening_version_id");
-  expect(submissions[0]).not.toHaveProperty("screening_answers");
+  expect(submissions[0].screening_answers).toEqual({ warehouse_manager_version: 1, answers });
+
+  let recruiterEmail;
+  await page.route("**/auth/v1/otp", async route => {
+    recruiterEmail = route.request().postDataJSON().email;
+    await route.fulfill({ json: {} });
+  });
+  await page.route("**/auth/v1/verify", route => route.fulfill({
+    json: {
+      access_token: "synthetic-access-token", refresh_token: "synthetic-refresh-token",
+      token_type: "bearer", expires_in: 3600,
+      user: { id: "synthetic-recruiter", email: recruiterEmail },
+    },
+  }));
+  let recruiterReads = 0;
+  await page.route("**/rest/v1/candidate_applications?*", async route => {
+    expect(route.request().headers().authorization).toBe("Bearer synthetic-access-token");
+    const columns = new URL(route.request().url()).searchParams.get("select").split(",");
+    expect(columns).toContain("screening_answers");
+    recruiterReads++;
+    await route.fulfill({ json: [{ ...submissions[0], status: "new", created_at: "2026-12-07T00:00:00Z" }] });
+  });
+
+  await page.goto("/ats");
+  await expect(page.getByRole("heading", { name: "Administrator sign-in" })).toBeVisible();
+  expect(recruiterReads).toBe(0);
+  await page.getByRole("button", { name: "Send sign-in code" }).click();
+  await page.getByLabel("Eight-digit verification code").fill("12345678");
+  await page.getByRole("button", { name: "Verify code" }).click();
+  await page.getByRole("button", { name: "Synthetic Applicant" }).click();
+  const summary = page.getByRole("region", { name: "Warehouse Manager screening answers" });
+  await expect(summary).toBeVisible();
+  await expect(summary.locator("dt")).toHaveCount(10);
+  await expect(summary.getByText(answers.transformation, { exact: true })).toBeVisible();
 });
