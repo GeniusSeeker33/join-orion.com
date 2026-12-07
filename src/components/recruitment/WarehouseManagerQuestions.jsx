@@ -1,4 +1,4 @@
-import { warehouseManagerQuestions } from "./warehouseManagerQuestions.js";
+import { questionsForWarehouseManagerVersion, warehouseManagerQuestions } from "./warehouseManagerQuestions.js";
 
 export default function WarehouseManagerQuestions({ answers, onChange }) {
   return (
@@ -44,12 +44,13 @@ export default function WarehouseManagerQuestions({ answers, onChange }) {
 }
 
 export function WarehouseManagerAnswerSummary({ screening }) {
-  if (screening?.warehouse_manager_version !== 1 || !screening.answers) {
+  const questions = questionsForWarehouseManagerVersion(screening?.warehouse_manager_version);
+  if (!questions || !screening?.answers) {
     return <p className="mt-2 text-sm text-white/80">No Warehouse Manager screening answers submitted.</p>;
   }
   return (
     <dl className="mt-3 space-y-3 text-sm">
-      {warehouseManagerQuestions.map(question => {
+      {questions.map(question => {
         const answer = screening.answers[question.id];
         let label;
         if (question.type === "yes_no" && typeof answer === "boolean") label = answer ? "Yes" : "No";
