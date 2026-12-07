@@ -63,6 +63,7 @@ export default function CareersPage() {
   const [submitMessage, setSubmitMessage] = useState("");
   const [referralCode, setReferralCode] = useState(() => new URLSearchParams(window.location.search).get('ref') || '');
 
+  const warehouseApplication = form.positionId === warehouseManager.jobId;
   const warehouseDeepLink = new URLSearchParams(window.location.search).get("job") === warehouseManager.jobId;
   const warehouseHandoffPending = warehouseDeepLink &&
     !jobs.some(job => job.id === warehouseManager.jobId);
@@ -160,7 +161,6 @@ export default function CareersPage() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    const warehouseApplication = form.positionId === warehouseManager.jobId;
     const screening = warehouseApplication ? warehouseManagerAnswers(form.warehouseAnswers) : null;
     if (warehouseApplication && !screening) {
       setSubmitStatus("error");
@@ -181,7 +181,7 @@ export default function CareersPage() {
       }
     }
 
-    const normalizedReferral = referralCode.trim().toUpperCase();
+    const normalizedReferral = warehouseApplication ? "" : referralCode.trim().toUpperCase();
     if (normalizedReferral) {
       const { data: valid, error } = await supabase.rpc('validate_sales_referral', { p_code: normalizedReferral, p_job: form.positionId || null });
       if (error || !valid) {
@@ -453,11 +453,13 @@ export default function CareersPage() {
                   </label>
                 </div>
 
-                <label className="mb-5 block text-sm font-semibold">Employee referral code (optional)
-                  <input name="employeeReferralCode" maxLength={64} value={referralCode} onChange={e => setReferralCode(e.target.value)} aria-describedby="referral-help" className="mt-2 w-full rounded-lg border border-white/20 bg-black/40 px-4 py-3 text-white" />
-                  <span id="referral-help" className="mt-2 block text-xs font-normal text-white/70">For eligible Sales positions only. Enter the code shared by an Orion Sales employee. The first valid code submitted receives credit and cannot be changed afterward.</span>
-                </label>
-                {form.positionId === warehouseManager.jobId && (
+                {!warehouseApplication && (
+                  <label className="mb-5 block text-sm font-semibold">Employee referral code (optional)
+                    <input name="employeeReferralCode" maxLength={64} value={referralCode} onChange={e => setReferralCode(e.target.value)} aria-describedby="referral-help" className="mt-2 w-full rounded-lg border border-white/20 bg-black/40 px-4 py-3 text-white" />
+                    <span id="referral-help" className="mt-2 block text-xs font-normal text-white/70">For eligible Sales positions only. Enter the code shared by an Orion Sales employee. The first valid code submitted receives credit and cannot be changed afterward.</span>
+                  </label>
+                )}
+                {warehouseApplication && (
                   <WarehouseManagerQuestions answers={form.warehouseAnswers} onChange={(id, value) => {
                     setForm(previous => ({ ...previous, warehouseAnswers: { ...previous.warehouseAnswers, [id]: value } }));
                   }} />

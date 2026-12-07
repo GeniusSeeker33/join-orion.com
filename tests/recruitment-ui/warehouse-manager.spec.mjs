@@ -130,6 +130,7 @@ test("existing Sales Executive route still links to its own Careers selection", 
   await apply.click();
   await expect(page.locator("#candidate-form")).toContainText("Sales Executive");
   await expect(page.getByRole("heading", { name: "Warehouse Manager screening questions" })).toHaveCount(0);
+  await expect(page.getByLabel("Employee referral code (optional)")).toBeVisible();
 });
 
 test("Warehouse Manager submits ten screening answers and campaign attribution in one application", async ({ page }) => {
@@ -138,11 +139,12 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
   await mockDatabase(page, { submissions });
   await page.route("https://recruitment-test.supabase.co/functions/v1/send-candidate-confirmation",
     route => route.fulfill({ json: { success: true } }));
-  await page.goto(`/warehouse-manager?${new URLSearchParams(campaign)}`);
+  await page.goto(`/warehouse-manager?${new URLSearchParams({ ...campaign, ref: "ORION-FIXTURE" })}`);
   await expect(page.getByText(/handheld scanning technology in March 2027/i)).toBeVisible();
   await page.getByRole("link", { name: "Apply for this opportunity" }).click();
   const form = page.locator("#candidate-form");
   await expect(form.getByText("Warehouse Manager", { exact: true })).toBeVisible();
+  await expect(form.getByLabel("Employee referral code (optional)")).toHaveCount(0);
   await form.getByLabel(/First Name/).fill("Synthetic");
   await form.getByLabel(/Last Name/).fill("Applicant");
   await form.getByLabel(/Email/).fill("warehouse@example.test");
@@ -187,6 +189,7 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
     utm_content: campaign.utm_content,
   });
   expect(submissions[0]).not.toHaveProperty("screening_version_id");
+  expect(submissions[0]).not.toHaveProperty("employee_referral_code");
   expect(submissions[0].screening_answers).toEqual({ warehouse_manager_version: 1, answers });
 
   let recruiterEmail;
