@@ -56,6 +56,32 @@ test('real SQL enforces attribution, membership, employment, payroll and audit',
       const data = await getAdmin(); assert.deepEqual(data.milestones.map(m => [m.due_on, m.amount]), [['2024-03-30', 250], ['2024-08-29', 250], ['2025-02-28', 500]]);
       await assert.rejects(db.query("select public.save_sales_referral_hire($1,1,'2024-02-29',null,true)", [claim]), /Referral changed/);
     });
+    await t.test('sharing proof is private and blocks unpaid milestones until approved', async () => {
+      const submit = channel => db.query("select public.submit_sales_share_proof($1,'application/pdf','JVBERi0=')", [channel]);
+      const list = async () => (await db.query('select public.list_sales_share_proof() data')).rows[0].data;
+      const decide = (id, approve, note = null) => db.query('select public.review_sales_share_proof($1,$2,$3)', [id, approve, note]);
+      await assert.rejects(review('approve'), /Approved sharing proof required/);
+      await asUser(db, 3);
+      await assert.rejects(submit('email'), /Referral access unavailable/);
+      await asUser(db, 2);
+      await submit('social');
+      await assert.rejects(list(), /administrator access/);
+      await assert.rejects(review('approve'), /Approved sharing proof required/);
+      const first = (await list())[0];
+      await decide(first.submission_id, false, 'Include your application link');
+      await asUser(db, 2);
+      await submit('email');
+      await asUser(db, 1);
+      const second = (await list())[0];
+      assert.equal(second.channel, 'email');
+      await assert.rejects(decide(first.submission_id, true), /already been reviewed/);
+      await decide(second.submission_id, true);
+      const download = await db.query('select public.download_sales_share_proof($1) data', [second.submission_id]);
+      assert.equal(download.rows[0].data.mime_type, 'application/pdf');
+      await asUser(db, 2);
+      await assert.rejects(db.query('select public.download_sales_share_proof($1)', [second.submission_id]), /administrator access/);
+      await assert.rejects(submit('social'), /awaiting review or approved/);
+    });
     await t.test('requires confirmation and approval; changed employment invalidates payroll approval', async () => {
       await assert.rejects(review('paid'), /Verify and approve/);
       await assert.rejects(review('approve', false), /Confirm both/);
