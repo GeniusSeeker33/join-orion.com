@@ -153,6 +153,11 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
   await submit.click();
   expect(submissions).toHaveLength(0);
 
+  await expect(form.getByRole("group", { name: "When a warehouse introduces a new system or process, how would you help the team learn and adopt the change?" })).toBeVisible();
+  await expect(form.getByText(/Some experienced employees are resistant/)).toHaveCount(0);
+  await expect(form.getByRole("group", { name: /Ownership sees the value in an investment/ })).toBeVisible();
+  await expect(form.getByText(/postpone it for six months/)).toHaveCount(0);
+
   const answers = {};
   for (const question of warehouseManagerQuestions) {
     if (question.type === "written") {
@@ -190,7 +195,7 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
   });
   expect(submissions[0]).not.toHaveProperty("screening_version_id");
   expect(submissions[0]).not.toHaveProperty("employee_referral_code");
-  expect(submissions[0].screening_answers).toEqual({ warehouse_manager_version: 1, answers });
+  expect(submissions[0].screening_answers).toEqual({ warehouse_manager_version: 2, answers });
 
   let recruiterEmail;
   await page.route("**/auth/v1/otp", async route => {
@@ -210,7 +215,11 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
     const columns = new URL(route.request().url()).searchParams.get("select").split(",");
     expect(columns).toContain("screening_answers");
     recruiterReads++;
-    await route.fulfill({ json: [{ ...submissions[0], status: "new", created_at: "2026-12-07T00:00:00Z" }] });
+    const candidate = { ...submissions[0], status: "new", created_at: "2026-12-07T00:00:00Z" };
+    await route.fulfill({ json: [candidate, {
+      ...candidate, id: "historical-application", first_name: "Historical",
+      screening_answers: { ...candidate.screening_answers, warehouse_manager_version: 1 },
+    }] });
   });
 
   await page.goto("/ats");
@@ -224,4 +233,8 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
   await expect(summary).toBeVisible();
   await expect(summary.locator("dt")).toHaveCount(10);
   await expect(summary.getByText(answers.transformation, { exact: true })).toBeVisible();
+  await expect(summary.getByText(/When a warehouse introduces a new system or process/)).toBeVisible();
+  await page.getByRole("button", { name: "Historical Applicant" }).click();
+  await expect(summary.getByText(/Some experienced employees are resistant/)).toBeVisible();
+  await expect(summary.getByText(/postpone it for six months/)).toBeVisible();
 });
