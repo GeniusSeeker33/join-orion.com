@@ -1,3 +1,4 @@
+import { EmployeeShareProof } from './ShareProof';
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import { referralChannels, referralCopy, referralLink } from '../../lib/referrals';
@@ -35,6 +36,7 @@ export default function EmployeeReferrals() {
       </div><p className="ref-muted">For Instagram, put your referral link in your bio or send it by direct message. Include the link alongside the flyer so your code reaches the application.</p>
       {notice && <p role="status">{notice}</p>}
     </section><section className="ref-card"><img className="ref-flyer" src="/sales-referral-flyer.png" alt="Grow with Orion — Now hiring Sales Executives" /><a className="ref-download" href="/sales-referral-flyer.png" download="Orion-sales-careers.png">Download the recruiting flyer</a></section></div>
+    <EmployeeShareProof />
     <section className="ref-card"><h2>How your referral bonus works</h2><div className="ref-stats"><div><strong>$250</strong>30 days after hire</div><div><strong>$250</strong>6 months after hire</div><div><strong>$500</strong>12 months after hire</div></div>
       <p>Only enrolled Sales employees qualify. The new hire must be a Sales Consultant. Both employees must still be employed at every milestone and when payroll payment is recorded. Six and twelve months are calendar anniversaries of the hire date.</p>
       <p>The first valid code submitted with an application receives credit. Credit cannot be changed afterward; repeat applications with the same email do not create another bonus. Self-referrals do not qualify.</p>
