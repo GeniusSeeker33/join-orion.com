@@ -7,7 +7,7 @@ const compatibility = (id, prompt) => ({
   id, prompt, type: "yes_no", required: true, group: "Position compatibility",
 });
 
-export const warehouseManagerQuestions = [
+const warehouseManagerQuestionsV1 = [
     choice("management_experience", "How many years of warehouse management experience do you have?", [
       ["under_five", "Less than 5 years"],
       ["five_to_seven", "5–7 years"],
@@ -67,6 +67,23 @@ export const warehouseManagerQuestions = [
 
 ];
 
+const currentVersion = 2;
+
+const updatedPrompts = {
+  business_judgment: "Ownership sees the value in an investment you recommend, but it isn’t a priority right now. How would you respond?",
+  change_leadership: "When a warehouse introduces a new system or process, how would you help the team learn and adopt the change?",
+};
+
+export const warehouseManagerQuestions = warehouseManagerQuestionsV1.map(question =>
+  updatedPrompts[question.id] ? { ...question, prompt: updatedPrompts[question.id] } : question
+);
+
+export function questionsForWarehouseManagerVersion(version) {
+  if (version === 1) return warehouseManagerQuestionsV1;
+  if (version === currentVersion) return warehouseManagerQuestions;
+  return null;
+}
+
 export function warehouseManagerAnswers(values) {
   const answers = {};
   for (const question of warehouseManagerQuestions) {
@@ -87,5 +104,5 @@ export function warehouseManagerAnswers(values) {
       answers[question.id] = value;
     }
   }
-  return { warehouse_manager_version: 1, answers };
+  return { warehouse_manager_version: currentVersion, answers };
 }
