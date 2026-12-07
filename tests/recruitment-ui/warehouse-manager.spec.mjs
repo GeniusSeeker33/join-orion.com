@@ -249,6 +249,10 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
   await expect(summary.getByText(/Some experienced employees are resistant/)).toBeVisible();
   await expect(summary.getByText(/postpone it for six months/)).toBeVisible();
   await expect(page.getByText(/Last refreshed/)).toBeVisible();
+  const breakdown = page.getByRole("region", { name: "Applications by role or source" });
+  await expect(breakdown.getByRole("rowheader", { name: "Warehouse Manager" })).toBeVisible();
+  await breakdown.getByLabel("Group by").selectOption("source");
+  await expect(breakdown.getByRole("rowheader", { name: submissions[0].source, exact: true })).toBeVisible();
 
   candidateStatus = "interviewing";
   const readsBeforeAutoRefresh = recruiterReads;
