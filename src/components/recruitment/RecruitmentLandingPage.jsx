@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { track } from "@vercel/analytics";
 import { ArrowRight, ArrowUpRight, Briefcase, Check, ChevronDown, Clock, DollarSign, MapPin } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
+import VisitorCounter from "../../VisitorCounter.jsx";
 import "./recruitmentLanding.css";
 
 const jobFacts = [
@@ -78,7 +79,7 @@ function JobAction({ status, href, analytics, placement, onRetry, children }) {
   );
 }
 
-export default function RecruitmentLandingPage({ config }) {
+export default function RecruitmentLandingPage({ config, visitorPage }) {
   const { key, search } = useLocation();
   const [attempt, setAttempt] = useState(0);
   const { job, status } = useActiveJob(config.jobId, attempt);
@@ -248,6 +249,7 @@ export default function RecruitmentLandingPage({ config }) {
 
       <footer className="recruit-footer">
         <div className="recruit-wrap">ORION WHOLESALE <span>·</span> GO ALL IN</div>
+        {visitorPage && <div className="mt-3 flex justify-center"><VisitorCounter page={visitorPage} /></div>}
       </footer>
     </div>
   );
