@@ -34,6 +34,53 @@ const CANDIDATE_FIELDS = [
   "recruiter",
 ].join(",");
 
+function CareersBreakdown({ applications, groupBy }) {
+  const groups = new Map();
+  for (const application of applications) {
+    const title = application.position_title?.trim() || "Unspecified role";
+    const source = application.source?.trim().toLowerCase();
+    const label = groupBy === "role" ? title :
+      !source || source === "direct_or_unknown" ? "Direct or unknown" : source;
+    const key = groupBy === "role" ? application.position_id || label.toLowerCase() : label;
+    if (!groups.has(key)) {
+      groups.set(key, { label, applications: 0, interviewing: 0, offer: 0, hired: 0 });
+    }
+    const group = groups.get(key);
+    group.applications++;
+    if (["interviewing", "offer", "hired"].includes(application.status)) group[application.status]++;
+  }
+  const rows = [...groups.entries()].sort(([, a], [, b]) =>
+    b.applications - a.applications || a.label.localeCompare(b.label)
+  );
+
+  if (!rows.length) return <p className="text-sm text-white/70">No applications to report.</p>;
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead>
+          <tr>
+            {[groupBy === "role" ? "Role" : "Source", "Applications", "Interviewing", "Offer", "Marked hired"].map(label => (
+              <th scope="col" key={label} className="whitespace-nowrap px-3 py-2">{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([key, row]) => (
+            <tr key={key} className="border-t border-white/15">
+              <th scope="row" className="px-3 py-2 font-medium">{row.label}</th>
+              <td className="px-3 py-2">{row.applications}</td>
+              <td className="px-3 py-2">{row.interviewing}</td>
+              <td className="px-3 py-2">{row.offer}</td>
+              <td className="px-3 py-2">{row.hired}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function RecruitingDashboard() {
   const [session, setSession] = useState(null);
   const [checking, setChecking] = useState(true);
@@ -47,6 +94,7 @@ export default function RecruitingDashboard() {
   const [loading, setLoading] = useState(false);
   const [lastRefresh, setLastRefresh] = useState(null);
   const [refreshError, setRefreshError] = useState("");
+  const [groupBy, setGroupBy] = useState("role");
   const [availableCount, setAvailableCount] = useState(null);
   const refreshApplications = useRef(null);
   const applicationRevision = useRef(0);
@@ -480,6 +528,24 @@ export default function RecruitingDashboard() {
                 </div>
               ))}
             </section>
+
+            {lastRefresh && (
+              <section aria-labelledby="careers-breakdown-title" className="mb-6 rounded-xl border border-white/15 p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <h2 id="careers-breakdown-title" className="font-bold">Applications by role or source</h2>
+                  <label className="text-sm">
+                    Group by
+                    <select className="ml-2 rounded bg-slate-800 p-2" value={groupBy}
+                      onChange={event => setGroupBy(event.target.value)}>
+                      <option value="role">Role</option>
+                      <option value="source">Source</option>
+                    </select>
+                  </label>
+                </div>
+                <p className="mb-3 text-sm text-white/70">Counts reflect each application's current Careers status.</p>
+                <CareersBreakdown applications={applications} groupBy={groupBy} />
+              </section>
+            )}
 
             <section className="mb-5 space-y-4">
               <input
