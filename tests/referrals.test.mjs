@@ -6,7 +6,10 @@ import { referralLink, referralCopy, payrollCsv } from '../src/lib/referrals.js'
 test('share links preserve attribution and safe payroll exports', () => {
   const url = new URL(referralLink('ORION-ABC', 'email'));
   assert.equal(url.pathname, '/sales-executive'); assert.equal(url.searchParams.get('ref'), 'ORION-ABC'); assert.equal(url.searchParams.get('utm_medium'), 'email');
-  assert.match(referralCopy(url.href), /may receive an employee referral bonus/);
+  const message = referralCopy(url.href);
+  assert.match(message, /we're growing our Sales team!/);
+  assert.ok(message.endsWith(`Apply using my referral link: ${url.href}`));
+  assert.doesNotMatch(message, /referral bonus/);
   const csv = payrollCsv({ employees: [{ id: 'e', name: '=BAD()', email: 'test@example.test' }], claims: [{ id: 'c', employee_id: 'e', candidate_name: 'Comma, "Name"' }], milestones: [{ claim_id: 'c', state: 'approved', eligibility: 'Ready for verification', amount: 250 }, { claim_id: 'c', state: 'approved', eligibility: 'Employment changed; verify again', amount: 250 }] });
   assert.match(csv, /'=BAD/); assert.match(csv, /Comma, ""Name""/); assert.equal(csv.split('\r\n').length, 2);
 });

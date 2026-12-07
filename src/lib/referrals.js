@@ -7,7 +7,7 @@ export function referralLink(code, channel = 'other', origin = 'https://join-ori
 }
 
 export function referralCopy(url) {
-  return `I work at Orion Wholesale, and we're growing our Sales team! Explore our Sales Executive opportunity and apply using my referral link: ${url}\n\nI may receive an employee referral bonus if you join and meet the program milestones.`;
+  return `I work at Orion Wholesale, and we're growing our Sales team! If you love building relationships and closing deals, check out our Sales Executive opening.\n\nApply using my referral link: ${url}`;
 }
 
 export function payrollCsv(data) {
