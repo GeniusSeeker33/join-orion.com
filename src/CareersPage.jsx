@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { track } from "@vercel/analytics";
 import { supabase } from "./lib/supabaseClient";
 import VisitorCounter from "./VisitorCounter";
+import { warehousePickerJobId, warehousePickerPath } from "./components/recruitment/warehousePickerPosting";
 import { warehouseManager } from "./components/recruitment/warehouseManager";
 import WarehouseManagerQuestions from "./components/recruitment/WarehouseManagerQuestions.jsx";
 import { warehouseManagerAnswers } from "./components/recruitment/warehouseManagerQuestions.js";
@@ -64,9 +65,9 @@ export default function CareersPage() {
   const [referralCode, setReferralCode] = useState(() => new URLSearchParams(window.location.search).get('ref') || '');
 
   const warehouseApplication = form.positionId === warehouseManager.jobId;
-  const warehouseDeepLink = new URLSearchParams(window.location.search).get("job") === warehouseManager.jobId;
-  const warehouseHandoffPending = warehouseDeepLink &&
-    !jobs.some(job => job.id === warehouseManager.jobId);
+  const linkedJobId = new URLSearchParams(window.location.search).get("job");
+  const warehouseHandoffPending = [warehouseManager.jobId, warehousePickerJobId].includes(linkedJobId) &&
+    !jobs.some(job => job.id === linkedJobId);
 
   useEffect(() => {
     if (!supabase) return;
@@ -547,6 +548,12 @@ function JobCard({ job, onApply }) {
               <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300"><DollarSign className="h-4 w-4" /> {job.pay}</span>
             )}
           </div>
+          {job.id === warehousePickerJobId && (
+            <Link to={warehousePickerPath + "?lang=es"} lang="es"
+              className="mt-4 inline-block font-semibold text-amber-300 underline">
+              Ver la descripción en español
+            </Link>
+          )}
           {job.description && (
             <div className="mt-4">
               <p className={`whitespace-pre-line text-sm leading-6 text-white/80 ${expanded || !isLong ? "" : "line-clamp-6"}`}>
