@@ -15,7 +15,7 @@ const jobFacts = [
 
 const utmFields = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
 
-function useActiveJob(jobId, attempt) {
+export function useActiveJob(jobId, attempt) {
   const [result, setResult] = useState(null);
 
   useEffect(() => {
