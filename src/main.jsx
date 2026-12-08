@@ -7,6 +7,8 @@ import AdminDashboard from "./AdminDashboard.jsx";
 import CareersPage from "./CareersPage.jsx";
 import ReturnsFollowupPage from "./ReturnsFollowupPage.jsx";
 import SalesExecutivePage from "./SalesExecutivePage.jsx";
+import WarehousePickerPage from "./WarehousePickerPage.jsx";
+import { warehousePickerPath } from "./components/recruitment/warehousePickerPosting";
 import WarehouseManagerPage from "./WarehouseManagerPage.jsx";
 import RecruitingDashboard from "./RecruitingDashboard.jsx";
 import "./index.css";
@@ -27,6 +29,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
         <Route path="/careers" element={<CareersPage />} />
         <Route path="/returns-assessment" element={<ReturnsFollowupPage />} />
         <Route path="/sales-executive" element={<SalesExecutivePage />} />
+        <Route path={warehousePickerPath} element={<WarehousePickerPage />} />
         <Route path="/warehouse-manager" element={<WarehouseManagerPage />} />
       </Routes>
       <Analytics />
