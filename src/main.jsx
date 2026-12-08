@@ -13,6 +13,7 @@ import WarehouseManagerPage from "./WarehouseManagerPage.jsx";
 import RecruitingDashboard from "./RecruitingDashboard.jsx";
 import "./index.css";
 import MarketingRoute from "./components/marketing/MarketingRoute.jsx";
+const ATSWorkspace = React.lazy(() => import("./ATSWorkspace.jsx"));
 const ReferralRoute = React.lazy(() => import('./components/referrals/ReferralRoute.jsx'));
 
 ReactDOM.createRoot(document.getElementById("root")).render(
@@ -26,6 +27,11 @@ ReactDOM.createRoot(document.getElementById("root")).render(
         <Route path="/admin" element={<AdminDashboard />} />
         <Route path="/admin/recruiting" element={<RecruitingDashboard />} />
         <Route path="/ats" element={<RecruitingDashboard />} />
+        <Route path="/ats/workspace" element={
+          <React.Suspense fallback={<p role="status">Loading ATS workspace…</p>}>
+            <ATSWorkspace />
+          </React.Suspense>
+        } />
         <Route path="/careers" element={<CareersPage />} />
         <Route path="/returns-assessment" element={<ReturnsFollowupPage />} />
         <Route path="/sales-executive" element={<SalesExecutivePage />} />
