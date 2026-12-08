@@ -317,6 +317,9 @@ export default function RecruitingDashboard() {
             <h1 className="mt-2 text-3xl font-black">
               Recruiting Dashboard
             </h1>
+            <Link to="/ats/workspace" className="mt-3 inline-block text-sm font-semibold text-amber-300 underline">
+              Leadership and ATS pipeline
+            </Link>
           </div>
 
           <nav className="flex flex-wrap gap-4 text-sm">

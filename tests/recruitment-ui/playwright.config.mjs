@@ -10,6 +10,8 @@ export default defineConfig({
     cwd: new URL("../../", import.meta.url).pathname,
     reuseExistingServer: false,
     env: {
+      VITE_MARKETING_DEV_SUPABASE_URL: "https://ats-test.supabase.co",
+      VITE_MARKETING_DEV_SUPABASE_PUBLISHABLE_KEY: "ats-test-key",
       VITE_SUPABASE_URL: "https://recruitment-test.supabase.co",
       VITE_SUPABASE_ANON_KEY: "recruitment-test-key",
     },
