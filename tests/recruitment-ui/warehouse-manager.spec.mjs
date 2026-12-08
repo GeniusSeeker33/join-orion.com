@@ -244,3 +244,32 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
   await expect(summary.getByText(/Some experienced employees are resistant/)).toBeVisible();
   await expect(summary.getByText(/postpone it for six months/)).toBeVisible();
 });
+
+test("Picker/Packer switches languages and opens the same application with attribution", async ({ page }) => {
+  const picker = { ...warehouse, id: "1b0ec821-b9d0-431f-8489-cc7d2af09614", title: "Warehouse Picker/Packer",
+    pay: "$16.00/hour (+$1.00/hr after 90 days)", hours: "M-F, 8:00 AM – 4:30 PM" };
+  await mockDatabase(page, { landing: () => [picker], careers: [picker] });
+  await page.setViewportSize({ width: 375, height: 820 });
+  await page.goto("/warehouse-picker-packer?utm_source=flyer");
+  await expect(page.getByRole("heading", { name: picker.title })).toBeVisible();
+  await page.getByRole("button", { name: "Español" }).click();
+  await expect(page.getByRole("heading", { name: "Tus responsabilidades" })).toBeVisible();
+  await expect(page.getByText(/por hora, con un aumento/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Español" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("link", { name: "Continuar a la solicitud" }).click();
+  await expect(page).toHaveURL(/job=1b0ec821-b9d0-431f-8489-cc7d2af09614&.*utm_source=flyer/);
+  await expect(page.getByRole("heading", { name: "Apply to Orion" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ver la descripción en español" })).toBeVisible();
+});
+
+test("Picker/Packer application handoff stops when the job has closed", async ({ page }) => {
+  await mockDatabase(page, { landing: () => [], careers: [] });
+  await page.goto("/warehouse-picker-packer?lang=es");
+  await expect(page.getByText("Por el momento, esta vacante no acepta solicitudes.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Continuar a la solicitud" })).toHaveCount(0);
+  await page.goto("/careers?job=1b0ec821-b9d0-431f-8489-cc7d2af09614");
+  await expect(page.getByText("This position is not currently accepting applications.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Apply to Orion" })).toHaveCount(0);
+});
