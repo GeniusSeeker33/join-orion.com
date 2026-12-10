@@ -62,6 +62,7 @@ export default function CareersPage() {
   const [form, setForm] = useState(initialForm);
   const [submitStatus, setSubmitStatus] = useState("idle");
   const [submitMessage, setSubmitMessage] = useState("");
+  const [submittedPosition, setSubmittedPosition] = useState("");
   const [referralCode, setReferralCode] = useState(() => new URLSearchParams(window.location.search).get('ref') || '');
 
   const warehouseApplication = form.positionId === warehouseManager.jobId;
@@ -243,6 +244,7 @@ export default function CareersPage() {
     if (emailError) console.error("Candidate confirmation email error:", emailError);
 
     track("candidate_form_submit_success", { position: form.positionTitle });
+    setSubmittedPosition(form.positionTitle.trim());
     setSubmitStatus("success");
     setForm(initialForm);
     setReferralCode('');
@@ -347,8 +349,8 @@ export default function CareersPage() {
                   <CheckCircle2 className="h-9 w-9" />
                 </div>
                 <h2 className="text-2xl font-black sm:text-3xl">Application Received</h2>
-                <p className="mt-3 max-w-md text-white/80">
-                  Thanks for applying. We&apos;ll review your background and reach out if there&apos;s a strong fit.
+                <p role="status" className="mt-3 max-w-md text-white/80">
+                  We received your application for <strong>{submittedPosition}</strong>. Our recruiting team will review it and email you if we&apos;d like to schedule a next step.
                 </p>
                 <button
                   type="button"

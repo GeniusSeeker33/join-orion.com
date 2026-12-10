@@ -34,6 +34,53 @@ const CANDIDATE_FIELDS = [
   "recruiter",
 ].join(",");
 
+function CareersBreakdown({ applications, groupBy }) {
+  const groups = new Map();
+  for (const application of applications) {
+    const title = application.position_title?.trim() || "Unspecified role";
+    const source = application.source?.trim().toLowerCase();
+    const label = groupBy === "role" ? title :
+      !source || source === "direct_or_unknown" ? "Direct or unknown" : source;
+    const key = groupBy === "role" ? application.position_id || label.toLowerCase() : label;
+    if (!groups.has(key)) {
+      groups.set(key, { label, applications: 0, interviewing: 0, offer: 0, hired: 0 });
+    }
+    const group = groups.get(key);
+    group.applications++;
+    if (["interviewing", "offer", "hired"].includes(application.status)) group[application.status]++;
+  }
+  const rows = [...groups.entries()].sort(([, a], [, b]) =>
+    b.applications - a.applications || a.label.localeCompare(b.label)
+  );
+
+  if (!rows.length) return <p className="text-sm text-white/70">No applications to report.</p>;
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead>
+          <tr>
+            {[groupBy === "role" ? "Role" : "Source", "Applications", "Interviewing", "Offer", "Marked hired"].map(label => (
+              <th scope="col" key={label} className="whitespace-nowrap px-3 py-2">{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([key, row]) => (
+            <tr key={key} className="border-t border-white/15">
+              <th scope="row" className="px-3 py-2 font-medium">{row.label}</th>
+              <td className="px-3 py-2">{row.applications}</td>
+              <td className="px-3 py-2">{row.interviewing}</td>
+              <td className="px-3 py-2">{row.offer}</td>
+              <td className="px-3 py-2">{row.hired}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function RecruitingDashboard() {
   const [session, setSession] = useState(null);
   const [checking, setChecking] = useState(true);
@@ -45,6 +92,12 @@ export default function RecruitingDashboard() {
 
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [lastRefresh, setLastRefresh] = useState(null);
+  const [refreshError, setRefreshError] = useState("");
+  const [groupBy, setGroupBy] = useState("role");
+  const [availableCount, setAvailableCount] = useState(null);
+  const refreshApplications = useRef(null);
+  const applicationRevision = useRef(0);
   const [filter, setFilter] = useState("all");
   const [sourceFilter, setSourceFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -87,30 +140,53 @@ export default function RecruitingDashboard() {
     if (!authorized) {
       setApplications([]);
       setSelectedId(null);
+      setLastRefresh(null);
+      setRefreshError("");
+      setLoading(false);
       return;
     }
 
-    let active = true;
-    setLoading(true);
+    const controller = new AbortController();
+    let inFlight = false;
 
-    supabase
-      .from("candidate_applications")
-      .select(CANDIDATE_FIELDS)
-      .order("created_at", { ascending: false })
-      .then(({ data, error }) => {
-        if (!active) return;
+    async function refresh() {
+      if (inFlight || controller.signal.aborted) return;
+      inFlight = true;
+      setLoading(true);
+      const revision = applicationRevision.current;
+      try {
+        const { data, count, error } = await supabase
+          .from("candidate_applications")
+          .select(CANDIDATE_FIELDS, { count: "exact" })
+          .order("created_at", { ascending: false })
+          .abortSignal(controller.signal);
+        if (error) throw error;
+        if (controller.signal.aborted || revision !== applicationRevision.current) return;
+        setApplications(data || []);
+        setAvailableCount(count);
+        setLastRefresh(new Date());
+        setRefreshError("");
+      } catch {
+        if (!controller.signal.aborted) setRefreshError("Refresh failed. Please try again.");
+      } finally {
+        inFlight = false;
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
 
-        setLoading(false);
+    function refreshWhenVisible() {
+      if (!document.hidden) refresh();
+    }
 
-        if (error) {
-          setMessage("Unable to load applications: " + error.message);
-        } else {
-          setApplications(data || []);
-        }
-      });
-
+    refreshApplications.current = refresh;
+    refresh();
+    const timer = window.setInterval(refreshWhenVisible, 30_000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
-      active = false;
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      refreshApplications.current = null;
     };
   }, [authorized]);
 
@@ -163,6 +239,8 @@ export default function RecruitingDashboard() {
   const hired = applications.filter(
     (a) => a.status === "hired"
   ).length;
+
+  const stageCount = status => applications.filter(application => application.status === status).length;
 
   const hireRate =
     total > 0 ? `${((hired / total) * 100).toFixed(1)}%` : "—";
@@ -229,6 +307,7 @@ export default function RecruitingDashboard() {
       return;
     }
 
+    applicationRevision.current += 1;
     setApplications((previous) =>
       previous.map((a) =>
         a.id === id ? { ...a, status } : a
@@ -266,6 +345,7 @@ export default function RecruitingDashboard() {
       setMessage("Notes were not saved. Check administrator update permissions.");
       return;
     }
+    applicationRevision.current += 1;
     setApplications((previous) =>
       previous.map((candidate) =>
         candidate.id === selectedCandidate.id
@@ -408,10 +488,34 @@ export default function RecruitingDashboard() {
           </div>
         ) : (
           <>
-            <section className="mb-6 grid gap-4 sm:grid-cols-3">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold">Careers pipeline</h2>
+                <p className="text-sm text-white/70">
+                  {lastRefresh ? "Last refreshed " + lastRefresh.toLocaleTimeString("en-US", {
+                    hour: "numeric", minute: "2-digit", timeZone: "America/New_York", timeZoneName: "short",
+                  }) : "Waiting for application data"}
+                  {" · Updates every 30 seconds while this tab is visible"}
+                </p>
+              </div>
+              <button type="button" disabled={loading} onClick={() => refreshApplications.current?.()}
+                className="rounded-lg border border-white/20 px-4 py-2 text-sm font-semibold disabled:opacity-60">
+                {loading ? "Refreshing…" : "Refresh now"}
+              </button>
+            </div>
+            {refreshError && <p role="alert" className="mb-4 text-sm text-amber-300">
+              {refreshError}{lastRefresh ? " Showing the last successful refresh." : ""}
+            </p>}
+            {availableCount > total && <p className="mb-4 text-sm text-white/70">
+              The metrics below cover {total} loaded applications out of {availableCount}.
+            </p>}
+            <section className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
               {[
                 ["Applications", total],
-                ["Hired", hired],
+                ["New", stageCount("new")],
+                ["Interviewing", stageCount("interviewing")],
+                ["Offer", stageCount("offer")],
+                ["Marked hired", hired],
                 ["Hire rate", hireRate],
               ].map(([label, value]) => (
                 <div
@@ -422,11 +526,29 @@ export default function RecruitingDashboard() {
                     {label}
                   </div>
                   <div className="mt-2 text-3xl font-black">
-                    {value}
+                    {lastRefresh ? value : "—"}
                   </div>
                 </div>
               ))}
             </section>
+
+            {lastRefresh && (
+              <section aria-labelledby="careers-breakdown-title" className="mb-6 rounded-xl border border-white/15 p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <h2 id="careers-breakdown-title" className="font-bold">Applications by role or source</h2>
+                  <label className="text-sm">
+                    Group by
+                    <select className="ml-2 rounded bg-slate-800 p-2" value={groupBy}
+                      onChange={event => setGroupBy(event.target.value)}>
+                      <option value="role">Role</option>
+                      <option value="source">Source</option>
+                    </select>
+                  </label>
+                </div>
+                <p className="mb-3 text-sm text-white/70">Counts reflect each application's current Careers status.</p>
+                <CareersBreakdown applications={applications} groupBy={groupBy} />
+              </section>
+            )}
 
             <section className="mb-5 space-y-4">
               <input
@@ -479,7 +601,7 @@ export default function RecruitingDashboard() {
               </p>
             </section>
 
-            {loading ? (
+            {(loading && !lastRefresh) ? (
               <p>Loading applications…</p>
             ) : (
               <div className="overflow-x-auto rounded-xl border border-white/15">

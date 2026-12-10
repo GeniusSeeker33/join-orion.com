@@ -190,6 +190,7 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
   expect(Object.keys(answers)).toHaveLength(10);
   await submit.click();
   await expect(form.getByRole("heading", { name: "Application Received" })).toBeVisible();
+  await expect(form.getByRole("status")).toContainText("We received your application for Warehouse Manager");
   expect(submissions).toHaveLength(1);
   expect(submissions[0]).toMatchObject({
     position_id: id,
@@ -216,18 +217,22 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
     },
   }));
   let recruiterReads = 0;
+  let candidateStatus = "new";
+  let failRefresh = false;
   await page.route("**/rest/v1/candidate_applications?*", async route => {
     expect(route.request().headers().authorization).toBe("Bearer synthetic-access-token");
     const columns = new URL(route.request().url()).searchParams.get("select").split(",");
     expect(columns).toContain("screening_answers");
     recruiterReads++;
-    const candidate = { ...submissions[0], status: "new", created_at: "2026-12-07T00:00:00Z" };
+    if (failRefresh) return route.fulfill({ status: 403, json: { message: "Synthetic refresh failure" } });
+    const candidate = { ...submissions[0], status: candidateStatus, created_at: "2026-12-07T00:00:00Z" };
     await route.fulfill({ json: [candidate, {
       ...candidate, id: "historical-application", first_name: "Historical",
       screening_answers: { ...candidate.screening_answers, warehouse_manager_version: 1 },
     }] });
   });
 
+  await page.clock.install();
   await page.goto("/ats");
   await expect(page.getByRole("heading", { name: "Administrator sign-in" })).toBeVisible();
   expect(recruiterReads).toBe(0);
@@ -243,6 +248,22 @@ test("Warehouse Manager submits ten screening answers and campaign attribution i
   await page.getByRole("button", { name: "Historical Applicant" }).click();
   await expect(summary.getByText(/Some experienced employees are resistant/)).toBeVisible();
   await expect(summary.getByText(/postpone it for six months/)).toBeVisible();
+  await expect(page.getByText(/Last refreshed/)).toBeVisible();
+  const breakdown = page.getByRole("region", { name: "Applications by role or source" });
+  await expect(breakdown.getByRole("rowheader", { name: "Warehouse Manager" })).toBeVisible();
+  await breakdown.getByLabel("Group by").selectOption("source");
+  await expect(breakdown.getByRole("rowheader", { name: submissions[0].source, exact: true })).toBeVisible();
+
+  candidateStatus = "interviewing";
+  const readsBeforeAutoRefresh = recruiterReads;
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => recruiterReads).toBeGreaterThan(readsBeforeAutoRefresh);
+  await expect(page.getByRole("row", { name: /Synthetic Applicant/ }).locator("select")).toHaveValue("interviewing");
+
+  failRefresh = true;
+  await page.getByRole("button", { name: "Refresh now" }).click();
+  await expect(page.getByRole("alert")).toContainText("Showing the last successful refresh");
+  await expect(summary).toBeVisible();
 });
 
 test("Picker/Packer switches languages and opens the same application with attribution", async ({ page }) => {
